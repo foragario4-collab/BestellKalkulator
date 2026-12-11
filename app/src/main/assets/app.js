@@ -412,10 +412,10 @@
     var h = navBar(dMid(o.date), p.name, '<button class="act" data-act="renamePerson">Name</button>');
     h += '<div class="lt tap" data-act="renamePerson">' + esc(p.name) + '</div>';
     h += '<div class="lsub">Bestellung vom ' + esc(dShort(o.date)) + '</div>';
-    h += '<div class="sec" style="margin-top:18px"><div class="sh"><span>Bestelltext</span><button class="hbtn" data-act="pasteText">Einfügen</button></div>' +
+    h += '<div class="tiles"><button class="tile" data-act="pasteText"><span class="ti">' + ICON_PASTE + '</span><b>Text einfügen</b><small>Aus WhatsApp & Co.</small></button>' +
+      '<button class="tile" data-act="openShop"><span class="ti">' + ICON_BAG + '</span><b>Shop öffnen</b><small>Person sucht selbst aus</small></button></div>';
+    h += '<div class="sec" style="margin-top:22px"><div class="sh"><span>Bestelltext</span></div>' +
       '<div class="card"><textarea class="ta" id="ptext" data-inp="ptext" placeholder="Bestellung hier einfügen, z. B.&#10;2x Reta 10mg&#10;BPC 157 5mg 3 Kits&#10;Anavar 10mg 2 Dosen" spellcheck="false" autocapitalize="none">' + esc(p.text || '') + '</textarea></div></div>';
-    h += '<div class="btnrow" style="margin-top:12px"><button class="btn primary" data-act="openShop">' + ICON_BAG + 'Shop öffnen</button></div>' +
-      '<div class="sf" style="text-align:center;padding:7px 30px 0">Gib das Handy weiter – die Person sucht selbst aus.</div>';
     h += '<div id="pres">' + personResult(o, p) + '</div>';
     h += '<div id="ppay">' + payBlock(o, p) + '</div>';
     h += trackingBlock(p.tracking, 'person');
@@ -517,31 +517,40 @@
     var a = null;
     if (!isShip && id) for (var i = 0; i < tg.adj.length; i++) if (tg.adj[i].id === id) a = tg.adj[i];
     var st = { sign: a ? a.sign : 1 };
-    var body = '<div class="sec" style="margin-top:10px">' +
-      (isShip ? '' : '<div style="margin:0 16px 12px"><div class="segc"><button data-act="adjSet" data-s="1" class="' + (st.sign >= 0 ? 'on' : '') + '">+ Plus</button><button data-act="adjSet" data-s="-1" class="' + (st.sign < 0 ? 'on' : '') + '">− Minus</button></div></div>') +
-      '<div class="card">' +
-      (isShip ? '<div class="row"><div class="main"><div class="t">Shipping</div></div></div>' :
-        '<div class="row"><input class="inp" id="f_aname" placeholder="Name, z. B. Zoll oder Rabatt" value="' + esc(a ? a.label : '') + '" autocomplete="off"></div>') +
-      '<div class="row"><div class="main"><div class="t">Preis</div></div><span class="subc" style="font-size:17px;flex:none">$</span>' +
-      '<input class="inp" id="f_aamt" inputmode="decimal" placeholder="0" value="' + esc(isShip ? numOut(shipOf(tg)) : (a ? numOut(a.amt) : '')) + '" style="text-align:right;width:110px;flex:none"></div>' +
-      '</div></div>' +
-      ((a || isShip) ? '<div class="btnrow" style="margin-top:20px"><button class="btn danger" data-act="adjRemove">Entfernen</button></div>' : '');
-    openSheet(isShip ? 'Shipping' : (a ? 'Bearbeiten' : 'Neu'), body, a || isShip ? 'Fertig' : 'Hinzufügen', function (el) {
+    var presetsP = ['Shipping', 'Zoll', 'Gebühr', 'Verpackung'], presetsM = ['Rabatt', 'Gutschrift', 'Anzahlung'];
+    function chips() {
+      return (st.sign < 0 ? presetsM : presetsP).map(function (n) { return '<button class="qchip" data-act="adjName" data-n="' + esc(n) + '">' + esc(n) + '</button>'; }).join('');
+    }
+    var amt0 = isShip ? numOut(shipOf(tg)) : (a ? numOut(a.amt) : '');
+    var body = (isShip ? '<div class="shero" style="padding-bottom:0"><div class="sh-t">Shipping</div></div>' :
+      '<div style="margin:6px 16px 0"><div class="segc big"><button data-act="adjSet" data-s="1" class="' + (st.sign >= 0 ? 'on' : '') + '">+ Dazu</button><button data-act="adjSet" data-s="-1" class="' + (st.sign < 0 ? 'on' : '') + '">− Abziehen</button></div></div>') +
+      '<div class="amtbox"><span class="cur" id="a_sign">' + (isShip ? '+' : (st.sign < 0 ? '−' : '+')) + ' $</span><input id="f_aamt" inputmode="decimal" placeholder="0" value="' + esc(amt0) + '" autocomplete="off"></div>';
+    if (!isShip) {
+      body += '<div class="qchips center" id="a_chips">' + chips() + '</div>' +
+        '<div class="sec" style="margin-top:18px"><div class="card"><div class="row"><input class="inp" id="f_aname" placeholder="Bezeichnung" value="' + esc(a ? a.label : '') + '" autocomplete="off"></div></div></div>';
+    }
+    if (a || isShip) body += '<div class="btnrow" style="margin-top:18px"><button class="btn danger" data-act="adjRemove">Entfernen</button></div>';
+    openSheet(isShip ? 'Shipping' : (a ? 'Bearbeiten' : 'Plus / Minus'), body, null, function (el) {
       var amt = Math.abs(numIn(el.querySelector('#f_aamt').value));
       if (isShip) { tg.shipping = amt; }
       else {
         var nm = el.querySelector('#f_aname').value.trim();
-        if (!amt) { toast('Bitte einen Preis eingeben'); return; }
+        if (!amt) { toast('Bitte einen Betrag eingeben'); return; }
         if (a) { a.label = nm; a.amt = amt; a.sign = st.sign; }
         else tg.adj.push({ id: uid(), label: nm, amt: amt, sign: st.sign });
       }
       save(); closeSheet(); render(true);
-    }, function (el) { var f = el.querySelector(isShip ? '#f_aamt' : '#f_aname'); if (f && !a && !isShip) f.focus(); });
+    }, function (el) { var f = el.querySelector('#f_aamt'); if (f && !a) f.focus(); }, a || isShip ? 'Speichern' : 'Hinzufügen');
     sheetCtx.adj = {
       set: function (sg, btn) {
         st.sign = sg;
         btn.parentNode.querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b === btn); });
-        var n = document.getElementById('f_aname'); if (n) n.placeholder = sg < 0 ? 'Name, z. B. Rabatt' : 'Name, z. B. Zoll';
+        document.getElementById('a_sign').textContent = (sg < 0 ? '−' : '+') + ' $';
+        var c = document.getElementById('a_chips'); if (c) c.innerHTML = chips();
+      },
+      name: function (n, btn) {
+        document.getElementById('f_aname').value = n;
+        document.querySelectorAll('#a_chips .qchip').forEach(function (b) { b.classList.toggle('on', b === btn); });
       },
       remove: function () {
         if (isShip) tg.shipping = 0;
@@ -648,6 +657,7 @@
   }
 
   /* ---------- Shop (Person sucht selbst aus) ---------- */
+  var ICON_PASTE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="4.5" width="13" height="17" rx="2.5"/><path d="M9 4.5V3.8A1.3 1.3 0 0 1 10.3 2.5h3.4A1.3 1.3 0 0 1 15 3.8v.7"/><path d="M9 11h6M9 15h4"/></svg>';
   var ICON_BAG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 8h13l-1 12.5a1.5 1.5 0 0 1-1.5 1.4H8a1.5 1.5 0 0 1-1.5-1.4z"/><path d="M9 10.5V7a3 3 0 0 1 6 0v3.5"/></svg>';
   function cartItems(p) {
     return (p.cart || []).filter(function (x) { return L.byCode(x.c) && x.q > 0; }).map(function (x) {
@@ -970,17 +980,20 @@
 
   /* ---------- Sheets ---------- */
   var sheetOpen = false, sheetCtx = null;
-  function openSheet(title, body, okLabel, onOk, onMount) {
+  function openSheet(title, body, okLabel, onOk, onMount, bottomLabel) {
     var el = document.getElementById('sheet');
     el.innerHTML = '<div class="sheet-bd" data-act="closeSheet"></div><div class="sheet"><div class="grab"></div>' +
       '<div class="shead"><button data-act="closeSheet">Abbrechen</button><div class="tt">' + esc(title) + '</div>' +
-      (okLabel ? '<button class="r" data-act="sheetOk">' + esc(okLabel) + '</button>' : '<span style="min-width:84px"></span>') + '</div>' +
-      '<div class="sbody">' + body + '</div></div>';
+      (okLabel ? '<button class="r" data-act="sheetOk">' + esc(okLabel) + '</button>' : '<span style="min-width:96px"></span>') + '</div>' +
+      '<div class="sbody">' + body + '</div>' +
+      (bottomLabel ? '<div class="sfoot"><button class="btn primary" data-act="sheetOk" id="sheetMain">' + esc(bottomLabel) + '</button></div>' : '') + '</div>';
     el.classList.add('open');
     sheetOpen = true;
     sheetCtx = { onOk: onOk };
+    el.querySelectorAll('.amtbox input').forEach(sizeAmt);
     requestAnimationFrame(function () { requestAnimationFrame(function () { el.classList.add('show'); if (onMount) onMount(el); }); });
   }
+  function sizeAmt(i) { var n = Math.max(1, (i.value || i.placeholder || '0').length); i.style.width = (n * 0.62 + 0.25) + 'em'; }
   function closeSheet() {
     var el = document.getElementById('sheet');
     el.classList.remove('show');
@@ -995,28 +1008,67 @@
 
   function orderSheet(o) {
     var isNew = !o;
-    var body = '<div class="sec" style="margin-top:10px"><div class="card">' +
-      '<div class="row"><div class="main"><div class="t">Datum</div></div><input type="date" class="inp" id="f_date" value="' + esc(o ? o.date : todayIso()) + '" style="width:auto;text-align:right;flex:none;color:var(--blue)"></div>' +
-      '<div class="row"><input class="inp" id="f_title" placeholder="Titel (optional), z. B. China Dezember" value="' + esc(o ? o.title || '' : '') + '"></div>' +
-      '</div></div>';
-    openSheet(isNew ? 'Neue Bestellung' : 'Bestellung', body, isNew ? 'Anlegen' : 'Fertig', function (el) {
-      var d = el.querySelector('#f_date').value || todayIso();
+    var st = { date: o ? o.date : todayIso() };
+    function yIso() { var d = new Date(); d.setDate(d.getDate() - 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+    function tile() { var d = dObj(st.date); return '<div class="bigtile"><span>' + WDS[d.getDay()] + '</span><b>' + d.getDate() + '</b></div>'; }
+    function chips() {
+      var t = todayIso(), y = yIso();
+      return '<button class="qchip' + (st.date === t ? ' on' : '') + '" data-act="odDate" data-d="' + t + '">Heute</button>' +
+        '<button class="qchip' + (st.date === y ? ' on' : '') + '" data-act="odDate" data-d="' + y + '">Gestern</button>' +
+        '<label class="qchip' + (st.date !== t && st.date !== y ? ' on' : '') + '" style="position:relative">Anderes Datum<input type="date" id="f_date" value="' + esc(st.date) + '" class="dpick"></label>';
+    }
+    var body = '<div class="shero"><div id="od_tile">' + tile() + '</div>' +
+      '<div class="sh-t" id="od_long">' + esc(wd(st.date) + ', ' + dLong(st.date)) + '</div></div>' +
+      '<div class="qchips center" id="od_chips">' + chips() + '</div>' +
+      '<div class="sec" style="margin-top:22px"><div class="sh">Name der Bestellung</div><div class="card"><div class="row">' +
+      '<input class="inp" id="f_title" placeholder="Optional, z. B. China Dezember" value="' + esc(o ? o.title || '' : '') + '" autocomplete="off"></div></div>' +
+      '<div class="sf">Ohne Namen wird das Datum angezeigt.' + (isNew ? ' Shipping ' + usd(defShip()) + ' wird automatisch hinzugefügt.' : '') + '</div></div>';
+    openSheet(isNew ? 'Neue Bestellung' : 'Bestellung', body, null, function (el) {
       var ti = el.querySelector('#f_title').value.trim();
       if (isNew) {
-        var no = { id: uid(), date: d, title: ti, tracking: '', fixRate: null, persons: [], adj: [], shipping: defShip(), created: Date.now() };
+        var no = { id: uid(), date: st.date, title: ti, tracking: '', fixRate: null, persons: [], adj: [], shipping: defShip(), created: Date.now() };
         db.orders.push(no); save(); closeSheet();
         push({ v: 'order', id: no.id });
-      } else { o.date = d; o.title = ti; save(); closeSheet(); render(true); }
-    });
+      } else { o.date = st.date; o.title = ti; save(); closeSheet(); render(true); }
+    }, function (el) {
+      el.addEventListener('change', function (e) { if (e.target.id === 'f_date' && e.target.value) sheetCtx.od.set(e.target.value); });
+    }, isNew ? 'Bestellung anlegen' : 'Speichern');
+    sheetCtx.od = {
+      set: function (d) {
+        st.date = d;
+        document.getElementById('od_tile').innerHTML = tile();
+        document.getElementById('od_long').textContent = wd(d) + ', ' + dLong(d);
+        document.getElementById('od_chips').innerHTML = chips();
+      }
+    };
   }
 
-  function nameSheet(title, value, okLabel, fn) {
-    openSheet(title, '<div class="sec" style="margin-top:10px"><div class="card"><div class="row"><input class="inp" id="f_name" placeholder="Name" value="' + esc(value || '') + '" autocomplete="off"></div></div></div>',
-      okLabel, function (el) {
-        var v = el.querySelector('#f_name').value.trim();
-        if (!v) { toast('Bitte einen Namen eingeben'); return; }
-        fn(v);
-      }, function (el) { var i = el.querySelector('#f_name'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); });
+  function recentNames(exclude) {
+    var seen = {}, out = [];
+    (exclude || []).forEach(function (n) { seen[n.toLowerCase()] = 1; });
+    db.orders.slice().sort(function (a, b) { return (b.date || '').localeCompare(a.date || ''); }).forEach(function (o) {
+      o.persons.forEach(function (p) { var k = (p.name || '').toLowerCase(); if (k && !seen[k]) { seen[k] = 1; out.push(p.name); } });
+    });
+    return out.slice(0, 10);
+  }
+  function nameSheet(title, value, okLabel, fn, suggestions) {
+    var body = '<div class="shero"><div class="avatar big" id="nm_av">' + esc(value ? initials(value) : '') + '</div></div>' +
+      '<div class="card" style="margin-top:18px"><div class="row"><input class="inp center" id="f_name" placeholder="Name" value="' + esc(value || '') + '" autocomplete="off" autocapitalize="words" enterkeyhint="done" style="font-size:20px;font-weight:600"></div></div>';
+    if (suggestions && suggestions.length) {
+      body += '<div class="sec" style="margin-top:22px"><div class="sh">Zuletzt</div><div class="qchips" style="padding:0 16px">' +
+        suggestions.map(function (n) { return '<button class="qchip person" data-act="nmPick" data-n="' + esc(n) + '"><span class="avatar tiny">' + esc(initials(n)) + '</span>' + esc(n) + '</button>'; }).join('') + '</div></div>';
+    }
+    openSheet(title, body, null, function (el) {
+      var v = el.querySelector('#f_name').value.trim();
+      if (!v) { toast('Bitte einen Namen eingeben'); return; }
+      fn(v);
+    }, function (el) {
+      var i = el.querySelector('#f_name');
+      i.addEventListener('input', function () { document.getElementById('nm_av').textContent = i.value.trim() ? initials(i.value) : ''; });
+      i.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); if (sheetCtx && sheetCtx.onOk) sheetCtx.onOk(el); } });
+      if (!value) i.focus(); else { i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+    }, okLabel);
+    sheetCtx.nm = { pick: function (n) { var el = document.getElementById('sheet'); el.querySelector('#f_name').value = n; if (sheetCtx.onOk) sheetCtx.onOk(el); } };
   }
 
   /* Position bearbeiten */
@@ -1215,13 +1267,15 @@
     var pi = personCalc(p, o).pay;
     var st = { cur: x ? x.cur : 'EUR' };
     var amt0 = x ? numOut(x.amt) : (presetAll ? numOut(pi.open) : '');
-    var body = '<div class="sec" style="margin-top:10px"><div style="margin:0 16px 12px"><div class="segc"><button data-act="payCur" data-c="EUR" class="' + (st.cur === 'EUR' ? 'on' : '') + '">Euro €</button><button data-act="payCur" data-c="USD" class="' + (st.cur === 'USD' ? 'on' : '') + '">Dollar $</button></div></div>' +
-      '<div class="card"><div class="row"><div class="main"><div class="t">Betrag</div><div class="s">Noch offen: ' + eurFmt(pi.open) + '</div></div>' +
-      '<input class="inp" id="f_pamt" inputmode="decimal" placeholder="0" value="' + esc(amt0) + '" style="text-align:right;width:110px;flex:none;font-weight:600"><span class="subc" id="f_pcur" style="font-size:17px;flex:none">' + (st.cur === 'USD' ? '$' : '€') + '</span></div>' +
+    var body = '<div style="margin:6px 16px 0"><div class="segc big"><button data-act="payCur" data-c="EUR" class="' + (st.cur === 'EUR' ? 'on' : '') + '">Euro</button><button data-act="payCur" data-c="USD" class="' + (st.cur === 'USD' ? 'on' : '') + '">Dollar</button></div></div>' +
+      '<div class="amtbox"><span class="cur" id="f_pcur">' + (st.cur === 'USD' ? '$' : '€') + '</span><input id="f_pamt" inputmode="decimal" placeholder="0" value="' + esc(amt0) + '" autocomplete="off"></div>' +
+      '<div class="qchips center">' + (pi.open > 0.005 ? '<button class="qchip" data-act="payFill">Offen: ' + eurFmt(pi.open) + '</button>' : '') +
+      '<button class="qchip" data-act="payNote" data-n="bar">Bar</button><button class="qchip" data-act="payNote" data-n="Überweisung">Überweisung</button></div>' +
+      '<div class="sec" style="margin-top:18px"><div class="card">' +
       '<div class="row"><div class="main"><div class="t">Datum</div></div><input type="date" class="inp" id="f_pdate" value="' + esc(x && x.date ? x.date : todayIso()) + '" style="width:auto;text-align:right;flex:none;color:var(--blue)"></div>' +
-      '<div class="row"><input class="inp" id="f_pnote" placeholder="Notiz (optional), z. B. bar, Überweisung" value="' + esc(x ? x.note || '' : '') + '"></div></div></div>' +
-      (x ? '<div class="btnrow" style="margin-top:20px"><button class="btn danger" data-act="payRemove">Zahlung löschen</button></div>' : '');
-    openSheet(x ? 'Zahlung' : 'Zahlung eintragen', body, x ? 'Fertig' : 'Eintragen', function (el) {
+      '<div class="row"><input class="inp" id="f_pnote" placeholder="Notiz (optional)" value="' + esc(x ? x.note || '' : '') + '"></div></div></div>' +
+      (x ? '<div class="btnrow" style="margin-top:18px"><button class="btn danger" data-act="payRemove">Zahlung löschen</button></div>' : '');
+    openSheet(x ? 'Zahlung' : 'Zahlung eintragen', body, null, function (el) {
       var a = Math.abs(numIn(el.querySelector('#f_pamt').value));
       if (!a) { toast('Bitte einen Betrag eingeben'); return; }
       var rec = x || { id: uid() };
@@ -1229,9 +1283,11 @@
       if (!x) p.pays.push(rec);
       p.paid = false;
       save(); closeSheet(); render(true);
-    }, function (el) { if (!x && !presetAll) el.querySelector('#f_pamt').focus(); });
+    }, function (el) { if (!x && !presetAll) el.querySelector('#f_pamt').focus(); }, x ? 'Speichern' : 'Eintragen');
     sheetCtx.pay = {
       cur: function (c, btn) { st.cur = c; btn.parentNode.querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b === btn); }); document.getElementById('f_pcur').textContent = c === 'USD' ? '$' : '€'; },
+      fill: function () { var f = document.getElementById('f_pamt'); var v = st.cur === 'USD' && pi.rate ? pi.open / pi.rate : pi.open; f.value = numOut(L.round2(v)); sizeAmt(f); },
+      note: function (n) { document.getElementById('f_pnote').value = n; },
       remove: function () { p.pays = p.pays.filter(function (y) { return y !== x; }); save(); closeSheet(); render(true); }
     };
   }
@@ -1315,12 +1371,11 @@
         var p = { id: uid(), name: n, text: '', ov: {}, paid: false, tracking: '' };
         o.persons.push(p); save(); closeSheet();
         push({ v: 'person', oid: o.id, pid: p.id });
-        setTimeout(function () { var ta = document.getElementById('ptext'); if (ta) ta.focus(); }, 350);
-      });
+      }, recentNames(o.persons.map(function (x) { return x.name; })));
     },
     renamePerson: function () {
       var p = ctxPerson(); if (!p) return;
-      nameSheet('Name ändern', p.name, 'Fertig', function (n) { p.name = n; save(); closeSheet(); render(true); });
+      nameSheet('Name ändern', p.name, 'Speichern', function (n) { p.name = n; save(); closeSheet(); render(true); });
     },
     toggleFix: function () {
       var o = ctxOrder();
@@ -1423,6 +1478,11 @@
     chgPick: function (el) { if (sheetCtx && sheetCtx.chg) sheetCtx.chg.pick(el.dataset.code); },
     chgStep: function (el) { if (sheetCtx && sheetCtx.chg) sheetCtx.chg.step(parseFloat(el.dataset.d)); },
     chgConfirm: function () { if (sheetCtx && sheetCtx.chg) sheetCtx.chg.confirm(); },
+    odDate: function (el) { if (sheetCtx && sheetCtx.od) sheetCtx.od.set(el.dataset.d); },
+    nmPick: function (el) { if (sheetCtx && sheetCtx.nm) sheetCtx.nm.pick(el.dataset.n); },
+    adjName: function (el) { if (sheetCtx && sheetCtx.adj) sheetCtx.adj.name(el.dataset.n, el); },
+    payFill: function () { if (sheetCtx && sheetCtx.pay) sheetCtx.pay.fill(); },
+    payNote: function (el) { if (sheetCtx && sheetCtx.pay) sheetCtx.pay.note(el.dataset.n); },
     payNew: function () { paySheet(null, false); },
     payAll: function () { paySheet(null, true); },
     payEdit: function (el) { paySheet(el.dataset.id, false); },
@@ -1487,6 +1547,7 @@
 
   var inpT = null;
   document.addEventListener('input', function (e) {
+    if (e.target.closest && e.target.closest('.amtbox')) sizeAmt(e.target);
     var el = e.target, k = el.dataset ? el.dataset.inp : null;
     if (!k) return;
     if (k === 'ptext') {
