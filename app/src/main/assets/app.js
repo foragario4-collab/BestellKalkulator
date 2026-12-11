@@ -50,6 +50,7 @@
   function dObj(iso) { var p = String(iso || todayIso()).split('-'); return new Date(+p[0], (+p[1] || 1) - 1, +p[2] || 1); }
   var MON = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
   var MONS = ['Jän', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+  var WDS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
   var WD = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
   function dLong(iso) { var d = dObj(iso); return d.getDate() + '. ' + MON[d.getMonth()] + ' ' + d.getFullYear(); }
   function dShort(iso) { var d = dObj(iso); return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear(); }
@@ -67,6 +68,7 @@
   var ICON_COPY = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg>';
   var ICON_SHARE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M8 11H6.5A2.5 2.5 0 0 0 4 13.5v5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5v-5a2.5 2.5 0 0 0-2.5-2.5H16"/></svg>';
   var ICON_REFRESH = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>';
+  var ICON_REFRESH_S = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>';
   var ICON_SEARCH = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg>';
   var ICON_PLUS = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
 
@@ -114,8 +116,8 @@
       var ae = document.activeElement;
       if (sheetOpen || (ae && /INPUT|TEXTAREA/.test(ae.tagName))) {
         updateRateViews();
-        var vv = document.querySelector('.rate .v'), ag = document.querySelector('[data-rate-age]');
-        if (vv) vv.textContent = '1 $ = ' + rateFmt(curRate()) + ' €';
+        var ag = document.querySelector('[data-rate-age]');
+        document.querySelectorAll('[data-rate-v]').forEach(function (e) { e.textContent = '1 $ = ' + rateFmt(curRate()) + ' €'; });
         if (ag && !db.settings.manual) ag.textContent = rateAge();
       } else render(true);
     }
@@ -133,11 +135,16 @@
   function rateCard() {
     var manual = db.settings.manual;
     var r = curRate();
-    return '<div class="rate tap" data-act="refreshRate">' +
-      '<span class="dot' + (manual || !rate ? ' off' : '') + '"></span>' +
-      '<div class="main"><div class="v">1 $ = ' + rateFmt(r) + ' €</div><div class="s" data-rate-age>' +
-      (manual ? 'Eigener Kurs (in Einstellungen)' : esc(rateAge())) + '</div></div>' +
-      '<span class="blue' + (rateLoading ? ' spin' : '') + '" data-rate-icon style="display:flex">' + ICON_REFRESH + '</span></div>';
+    return '<div class="card"><div class="row tap" data-act="refreshRate">' +
+      '<div class="main"><div class="t" data-rate-v style="font-weight:600">1 $ = ' + rateFmt(r) + ' €</div><div class="s" data-rate-age>' +
+      (manual ? 'Eigener Kurs' : esc(rateAge())) + '</div></div>' +
+      '<span class="blue' + (rateLoading ? ' spin' : '') + '" data-rate-icon style="display:flex">' + ICON_REFRESH + '</span></div></div>';
+  }
+  function rateLine() {
+    var r = curRate();
+    return '<div class="lsub tap" data-act="refreshRate" style="display:inline-flex;border-radius:8px">' +
+      '<span data-rate-v>1 $ = ' + rateFmt(r) + ' €</span><span class="sepd">·</span><span data-rate-src>' + esc(db.settings.manual ? 'Eigener Kurs' : (rate ? (rate.src || 'Live') : 'lädt …')) + '</span>' +
+      '<span class="rf' + (rateLoading ? ' spin' : '') + '" data-rate-icon>' + ICON_REFRESH_S + '</span></div>';
   }
   function updateRateViews() {
     document.querySelectorAll('[data-rate-icon]').forEach(function (e) { e.classList.toggle('spin', rateLoading); });
@@ -146,7 +153,7 @@
   /* ---------- Berechnung ---------- */
   var OPEN = { unknown: 1, nodose: 1, needdose: 1, askform: 1, confirm: 1, choose: 1, askqty: 1 };
   function personCalc(p) {
-    var items = L.parseText(p.text || '', p.ov);
+    var items = L.parseText(p.text || '', p.ov).concat(cartItems(p));
     var priced = L.priceItems(items);
     var issues = items.filter(function (i) { return OPEN[i.status]; }).length;
     var count = items.filter(function (i) { return i.status === 'ok'; }).length;
@@ -176,7 +183,7 @@
   }
 
   /* ---------- Navigation ---------- */
-  var state = { tab: 'orders', stack: [{ v: 'orders' }], anim: '', priceQ: '', priceSec: 'all' };
+  var state = { tab: 'orders', stack: [{ v: 'orders' }], anim: '', priceQ: '', priceSec: 'all', shopQ: '', shopSec: 'pep' };
   function top() { return state.stack[state.stack.length - 1]; }
   function push(v) { state.stack.push(v); state.anim = 'push'; render(); window.scrollTo(0, 0); }
   function pop() {
@@ -208,10 +215,13 @@
       var t = top();
       if (t.v === 'order') html = vOrder(t);
       else if (t.v === 'person') html = vPerson(t);
+      else if (t.v === 'shop') html = vShop(t);
       else html = vOrders();
     }
     var cls = keepScroll ? 'screen' : 'screen' + (state.anim ? ' ' + state.anim : '');
     if (keepScroll) cls = 'screen noanim';
+    var shopOn = state.tab === 'orders' && top().v === 'shop';
+    document.body.classList.toggle('shopmode', shopOn);
     app.innerHTML = '<div class="' + cls + '"' + (keepScroll ? ' style="animation:none"' : '') + '>' + html + '</div>';
     state.anim = '';
     if (keepScroll) window.scrollTo(0, y);
@@ -229,10 +239,11 @@
   function vOrders() {
     var h = navBar('', 'Bestellungen', '<button class="act" data-act="newOrder" aria-label="Neue Bestellung">' + ICON_PLUS + '</button>');
     h += '<div class="lt">Bestellungen</div>';
-    h += rateCard();
+    h += '<div style="padding:0 0 0 0">' + rateLine() + '</div>';
     if (!db.orders.length) {
-      h += '<div class="empty"><div class="ic">' + ICON_PLUS + '</div><b>Noch keine Bestellungen</b>Lege eine Sammelbestellung an und füge Personen mit ihrem Bestelltext hinzu.</div>';
-      h += '<div class="btnrow"><button class="btn primary" data-act="newOrder">Neue Bestellung</button></div>';
+      h += '<div class="empty"><div class="ic"><svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="8" width="36" height="48" rx="7"/><path d="M23 22h18M23 31h18M23 40h11"/></svg></div>' +
+        '<b>Keine Bestellungen</b>Lege eine Sammelbestellung an und füge die Personen mit ihrem Bestelltext hinzu.</div>';
+      h += '<div class="btnrow" style="margin:22px 60px 0"><button class="btn primary" data-act="newOrder">Neue Bestellung</button></div>';
       return h;
     }
     var sorted = db.orders.slice().sort(function (a, b) { return (b.date || '').localeCompare(a.date || '') || (b.created || 0) - (a.created || 0); });
@@ -242,17 +253,16 @@
       if (!groups[k]) { groups[k] = []; keys.push(k); }
       groups[k].push(o);
     });
-    keys.forEach(function (k) {
-      h += '<div class="sec"><div class="sh">' + esc(k) + '</div><div class="card">';
+    keys.forEach(function (k, gi) {
+      h += '<div class="sec"' + (gi === 0 ? ' style="margin-top:22px"' : '') + '><div class="sh">' + esc(k) + '</div><div class="card">';
       groups[k].forEach(function (o) {
         var c = orderCalc(o), r = curRate(o), d = dObj(o.date);
-        var sub = o.persons.length + (o.persons.length === 1 ? ' Person' : ' Personen');
-        var badges = '';
-        if (c.issues) badges += ' <span class="pill warn">' + c.issues + ' offen</span>';
-        if (o.tracking) badges += ' <span class="pill tr">DHL</span>';
-        h += '<div class="row tap" data-act="openOrder" data-id="' + o.id + '">' +
-          '<div class="dtile"><b>' + d.getDate() + '</b><span>' + MONS[d.getMonth()] + '</span></div>' +
-          '<div class="main"><div class="t">' + esc(o.title || wd(o.date)) + '</div><div class="s">' + esc(sub) + badges + '</div></div>' +
+        var sub = esc(o.persons.length + (o.persons.length === 1 ? ' Person' : ' Personen'));
+        if (c.issues) sub += '<span class="sepd">·</span><span class="warnc">' + c.issues + ' offen</span>';
+        if (o.tracking) sub += '<span class="sepd">·</span>Versendet';
+        h += '<div class="row tap ind" data-act="openOrder" data-id="' + o.id + '">' +
+          '<div class="dtile"><span>' + WDS[d.getDay()] + '</span><b>' + d.getDate() + '</b></div>' +
+          '<div class="main"><div class="t">' + esc(o.title || dLong(o.date)) + '</div><div class="tagline">' + sub + '</div></div>' +
           '<div class="right"><div class="t">' + usd(c.end) + '</div><div class="s">' + (r ? eurFmt(c.end * r) : '–') + '</div></div>' + CHEV + '</div>';
       });
       h += '</div></div>';
@@ -270,25 +280,26 @@
     h += '<div class="lt tap" data-act="editOrder">' + esc(dLong(o.date)) + '</div>';
     h += '<div class="lsub">' + esc(wd(o.date)) + (o.title ? ' · ' + esc(o.title) : '') + '</div>';
 
-    // Summe
-    h += '<div class="sec" style="margin-top:18px"><div class="card"><div class="total"><div class="grid"><div style="min-width:0">' +
+    // Total
+    var npos = 0; c.persons.forEach(function (x) { npos += x.c.count; });
+    h += '<div class="sec" style="margin-top:18px"><div class="card"><div class="hero">' +
       '<div class="l">Total</div><div class="big" data-tot="endUsd">' + usd(c.end) + '</div>' +
-      '<div class="eur" data-tot="endEurA">≈ ' + (r ? eurFmt(c.end * r) : '– €') + '</div></div>' +
-      '<div style="text-align:right;flex:none"><div class="l">Kurs</div><div style="font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums">' + rateFmt(r) + ' €</div></div></div></div>' +
+      '<div class="eur" data-tot="endEurA">' + (r ? eurFmt(c.end * r) : '– €') + '</div>' +
+      '<div class="meta">' + o.persons.length + (o.persons.length === 1 ? ' Person' : ' Personen') + '<span class="sepd">·</span>' + npos + (npos === 1 ? ' Position' : ' Positionen') + (c.issues ? '<span class="sepd">·</span><span class="warnc">' + c.issues + ' offen</span>' : '') + '</div></div>' +
       '<div class="row"><div class="main"><div class="t" style="font-size:16px">Kurs fixieren</div><div class="s">' +
-      (o.fixRate ? 'Fixiert: 1 $ = ' + rateFmt(o.fixRate) + ' €' : 'Aus: es gilt der aktuelle Kurs') + '</div></div>' +
+      (o.fixRate ? '1 $ = ' + rateFmt(o.fixRate) + ' € (fixiert)' : '1 $ = ' + rateFmt(r) + ' € (live)') + '</div></div>' +
       '<button class="sw' + (o.fixRate ? ' on' : '') + '" data-act="toggleFix" aria-label="Kurs fixieren"></button></div></div></div>';
 
     // Personen
-    h += '<div class="sec"><div class="sh">Personen<span class="r">' + o.persons.length + '</span></div><div class="card">';
+    h += '<div class="sec"><div class="sh">Personen</div><div class="card">';
     c.persons.forEach(function (x) {
       var p = x.p, pc = x.c;
-      var sub = pc.count + (pc.count === 1 ? ' Position' : ' Positionen');
-      if (pc.issues) sub += ' · <span class="orange">' + pc.issues + ' offen</span>';
-      if (!p.text) sub = '<span class="subc">Noch kein Bestelltext</span>';
+      var sub = esc(pc.count + (pc.count === 1 ? ' Position' : ' Positionen'));
+      if (pc.issues) sub += '<span class="sepd">·</span><span class="warnc">' + pc.issues + ' offen</span>';
+      if (!p.text) sub = 'Noch kein Bestelltext';
       h += '<div class="row tap ind" data-act="openPerson" data-id="' + p.id + '"><div class="avatar">' + esc(initials(p.name)) + '</div>' +
-        '<div class="main"><div class="t">' + esc(p.name) + (p.paid ? ' <span class="pill ok">bezahlt</span>' : '') + '</div><div class="s">' + sub + '</div></div>' +
-        '<div class="right"><div class="t">' + usd(pc.priced.total) + '</div><div class="s">' + (r ? eurFmt(pc.priced.total * r) : '–') + '</div></div>' + CHEV + '</div>';
+        '<div class="main"><div class="t">' + esc(p.name) + (p.paid ? ' <span class="okc" style="font-size:15px;font-weight:500">✓ bezahlt</span>' : '') + '</div><div class="tagline">' + sub + '</div></div>' +
+        '<div class="right"><div class="t">' + usd(pc.end) + '</div><div class="s">' + (r ? eurFmt(pc.end * r) : '–') + '</div></div>' + CHEV + '</div>';
     });
     h += '<div class="row tap" data-act="addPerson"><div class="main"><div class="t blue">Person hinzufügen</div></div></div>';
     h += '</div></div>';
@@ -312,10 +323,10 @@
   function trackingBlock(val, scope) {
     var has = !!(val && String(val).trim());
     return '<div class="sec"><div class="sh">Sendung</div><div class="card"><div class="row">' +
-      '<input class="inp" data-inp="tracking" data-scope="' + scope + '" placeholder="DHL Trackingnummer oder Link" value="' + esc(val || '') + '" autocomplete="off" autocapitalize="characters" spellcheck="false">' +
-      (has ? '<button class="blue" data-act="pasteTracking" data-scope="' + scope + '" style="display:none"></button>' : '<button class="blue" data-act="pasteTracking" data-scope="' + scope + '" style="font-size:15px;font-weight:600;flex:none">Einfügen</button>') +
-      '</div></div>' +
-      '<div class="btnrow"><button class="btn dhl" data-act="openDhl" data-scope="' + scope + '"' + (has ? '' : ' disabled') + '>Sendung bei DHL verfolgen</button></div></div>';
+      '<input class="inp" data-inp="tracking" data-scope="' + scope + '" placeholder="DHL-Trackingnummer oder Link" value="' + esc(val || '') + '" autocomplete="off" autocapitalize="characters" spellcheck="false">' +
+      '<button class="blue" data-act="pasteTracking" data-scope="' + scope + '" style="font-size:15px;font-weight:500;flex:none' + (has ? ';display:none' : '') + '">Einfügen</button>' +
+      '</div><div class="row tap" data-act="openDhl" data-scope="' + scope + '" style="' + (has ? '' : 'opacity:.4;pointer-events:none') + '" data-dhlrow="' + scope + '">' +
+      '<div class="main"><div class="t blue">Sendung bei DHL verfolgen</div></div>' + CHEV + '</div></div></div>';
   }
 
   /* Eine Person */
@@ -325,8 +336,10 @@
     var h = navBar(dMid(o.date), p.name, '<button class="act" data-act="renamePerson">Name</button>');
     h += '<div class="lt tap" data-act="renamePerson">' + esc(p.name) + '</div>';
     h += '<div class="lsub">Bestellung vom ' + esc(dShort(o.date)) + '</div>';
-    h += '<div class="sec" style="margin-top:18px"><div class="sh">Bestelltext<button class="r blue" data-act="pasteText" style="font-size:15px;font-weight:600">Einfügen</button></div>' +
+    h += '<div class="sec" style="margin-top:18px"><div class="sh"><span>Bestelltext</span><button class="hbtn" data-act="pasteText">Einfügen</button></div>' +
       '<div class="card"><textarea class="ta" id="ptext" data-inp="ptext" placeholder="Bestellung hier einfügen, z. B.&#10;2x Reta 10mg&#10;BPC 157 5mg 3 Kits&#10;Anavar 10mg 2 Dosen" spellcheck="false" autocapitalize="none">' + esc(p.text || '') + '</textarea></div></div>';
+    h += '<div class="btnrow" style="margin-top:12px"><button class="btn primary" data-act="openShop">' + ICON_BAG + 'Shop öffnen</button></div>' +
+      '<div class="sf" style="text-align:center;padding:7px 30px 0">Gib das Handy weiter – die Person sucht selbst aus.</div>';
     h += '<div id="pres">' + personResult(o, p) + '</div>';
     h += '<div class="sec"><div class="card"><div class="row"><div class="main"><div class="t">Bezahlt</div></div><button class="sw' + (p.paid ? ' on' : '') + '" data-act="togglePaid"></button></div></div></div>';
     h += trackingBlock(p.tracking, 'person');
@@ -337,11 +350,25 @@
 
   function personResult(o, p) {
     var c = personCalc(p), r = curRate(o), h = '';
+    var cart = (p.cart || []).filter(function (x) { return L.byCode(x.c) && x.q > 0; });
+    if (cart.length) {
+      h += '<div class="sec"><div class="sh"><span>Warenkorb</span><button class="hbtn" data-act="openShop">Shop</button></div><div class="card">';
+      cart.forEach(function (x) { h += cartRow(x); });
+      h += '</div></div>';
+    }
+    var parsedOnly = c.items.filter(function (i) { return !i.cart; });
+    if (!parsedOnly.length && cart.length) {
+      if (c.priced.lines.length) {
+        h += summaryBlock('person', 'Summe', c.priced.lines, c.priced.total, null, p.adj, c.end, r, 0);
+        h += '<div class="btnrow"><button class="btn" data-act="copyPerson">' + ICON_COPY + 'Kopieren</button><button class="btn" data-act="sharePerson">' + ICON_SHARE + 'Teilen</button></div>';
+      }
+      return h;
+    }
     if (!c.items.length) {
       return '<div class="sf" style="padding-top:10px">Füge den Text ein, den dir die Person geschickt hat. Codes (RT10), Namen (Reta 10mg), Mengen (2x, 3 Kits, 5 mal) werden automatisch erkannt.</div>';
     }
-    h += '<div class="sec"><div class="sh">Erkannt<span class="r">' + c.count + ' von ' + c.items.filter(function (i) { return i.status !== 'text' && i.status !== 'ignored'; }).length + '</span></div><div class="card">';
-    c.items.forEach(function (it) { h += itemRow(it); });
+    h += '<div class="sec"><div class="sh"><span>Erkannt</span><span class="r">' + c.items.filter(function (i) { return !i.cart && i.status === 'ok'; }).length + ' von ' + c.items.filter(function (i) { return !i.cart && i.status !== 'text' && i.status !== 'ignored'; }).length + '</span></div><div class="card">';
+    c.items.forEach(function (it) { if (!it.cart) h += itemRow(it); });
     h += '</div><div class="sf">Tippe auf eine Zeile, um das Produkt, die Menge oder die Einheit zu ändern.</div></div>';
 
     // Summe (so wie sie kopiert wird)
@@ -353,24 +380,30 @@
     return h;
   }
 
+  var ICON_PLUS_S = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
   var ICON_X = '<svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M8 12h8" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>';
   function summaryBlock(scope, title, lines, base, ship, list, end, r, saved) {
     var h = '<div class="sec"><div class="sh"><span>' + esc(title) + '</span>' +
-      '<button class="plusbtn" data-act="adjNew" data-scope="' + scope + '" aria-label="Plus oder Minus hinzufügen">' + ICON_PLUS + '</button></div><div class="card">';
-    h += '<div class="formula">' + esc(shortLines(lines)) + '</div>';
-    h += '<div class="sumline"><span class="k">Summe Produkte</span><span class="v">' + usd(base) + '</span></div>';
-    if (saved) h += '<div class="sumline"><span class="k">davon gespart durch 10+ Preise</span><span class="v green">' + usd(saved) + '</span></div>';
+      '<button class="hbtn" data-act="adjNew" data-scope="' + scope + '" aria-label="Plus oder Minus hinzufügen">' + ICON_PLUS_S + '</button></div><div class="card">';
+    h += '<div class="rcpt">';
+    lines.forEach(function (l) {
+      h += '<div class="rc"><span class="c">' + esc(l.p.c) + '</span><span class="q">' + esc(L.fmtQ(l.qty) + ' ' + L.unitLabel(l.unit, l.qty)) + '</span><span class="p">' + (l.total != null ? usd(l.total) : '–') + '</span></div>';
+    });
+    h += '</div>';
+    h += '<div class="sumline"><span class="k">Zwischensumme</span><span class="v">' + usd(base) + '</span></div>';
     if (ship != null && ship) {
-      h += '<div class="sumline tap" data-act="adjEdit" data-scope="' + scope + '" data-id="__ship"><span class="k" style="color:var(--text)"><span class="green">+</span> Shipping</span><span class="v">' + usd(ship) + '</span></div>';
+      h += '<div class="sumline tap" data-act="adjEdit" data-scope="' + scope + '" data-id="__ship"><span class="k tx"><span class="sgn subc">+</span>Shipping</span><span class="v">' + usd(ship) + '</span></div>';
     }
     (list || []).forEach(function (a) {
       if (!Number(a.amt)) return;
       var neg = a.sign < 0;
-      h += '<div class="sumline tap" data-act="adjEdit" data-scope="' + scope + '" data-id="' + a.id + '"><span class="k" style="color:var(--text)"><span class="' + (neg ? 'red' : 'green') + '">' + (neg ? '−' : '+') + '</span> ' + esc(a.label || (neg ? 'Abzug' : 'Zuschlag')) + '</span><span class="v">' + (neg ? '−' : '') + usd(Number(a.amt)) + '</span></div>';
+      h += '<div class="sumline tap" data-act="adjEdit" data-scope="' + scope + '" data-id="' + a.id + '"><span class="k tx"><span class="sgn subc">' + (neg ? '−' : '+') + '</span>' + esc(a.label || (neg ? 'Abzug' : 'Zuschlag')) + '</span><span class="v' + (neg ? ' green' : '') + '">' + (neg ? '−' : '') + usd(Number(a.amt)) + '</span></div>';
     });
     h += '<div class="sumline big"><span class="k">Total</span><span class="v">' + usd(end) + '</span></div>';
-    h += '<div class="sumline"><span class="k">in Euro' + (r ? ' (1 $ = ' + rateFmt(r) + ' €)' : '') + '</span><span class="v">' + (r ? eurFmt(end * r) : '–') + '</span></div>';
-    return h + '</div></div>';
+    h += '<div class="sumline"><span class="k">in Euro</span><span class="v">' + (r ? eurFmt(end * r) : '–') + '</span></div>';
+    h += '</div>';
+    if (saved) h += '<div class="sf">Durch die 10+ Preise gespart: ' + usd(saved) + '</div>';
+    return h + '</div>';
   }
 
   function adjSheet(scope, id) {
@@ -428,24 +461,24 @@
 
   function itemRow(it) {
     var key = esc(L.lineKey(it.line));
-    var orig = '<div class="orig">„' + esc(it.line) + '“' + (it.manual ? ' · manuell' : '') + '</div>';
+    var open = '<div class="it tap" data-act="editItem" data-key="' + key + '">';
+    var quote = '„' + esc(it.line) + '“';
     if (it.status === 'text') {
-      return '<div class="it textline tap" data-act="editItem" data-key="' + key + '"><div class="orig">' + esc(it.line) + ' — wird ignoriert</div></div>';
+      return '<div class="it textline tap" data-act="editItem" data-key="' + key + '"><div class="orig">' + esc(it.line) + '<span class="sepd">·</span>ignoriert</div></div>';
     }
     if (it.status === 'ignored') {
-      return '<div class="it ign tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code g">—</span><div class="nm">' + esc(it.line) + '</div><div class="q">ignoriert</div></div></div>';
+      return '<div class="it ign tap" data-act="editItem" data-key="' + key + '"><div class="top"><div class="nm">' + esc(it.line) + '</div><div class="q">ignoriert</div></div></div>';
     }
     if (it.status === 'ok') {
       var p = L.byCode(it.code);
-      var h = '<div class="it tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code">' + esc(p.c) + '</span>' +
-        '<div class="nm">' + esc(p.n.replace(/\s*Cartridge$/i, '')) + ' <small>' + esc(p.s === 'cart' ? p.d : (p.d ? p.d + ' · ' : '') + (p.k || '')) + '</small></div>' +
-        '<div class="q">' + esc(L.fmtQ(it.qty) + ' ' + L.unitLabel(it.unit, it.qty)) + '</div></div>' +
-        (p.s === 'cart' ? '<div style="display:flex;align-items:center;gap:6px;margin-top:4px;min-width:0"><span class="pill tr" style="flex:none;padding:2px 7px;font-size:11px">Cartridge</span>' + orig.replace('class="orig"', 'class="orig" style="margin-top:0;min-width:0"') + '</div>' : orig);
+      var meta = esc(p.c) + (p.s === 'cart' ? '<span class="sepd">·</span>Cartridge' : '') + '<span class="sepd">·</span>' + quote + (it.manual ? '<span class="sepd">·</span>manuell' : '');
+      var h = open + '<div class="top"><div class="nm">' + esc(p.n.replace(/\s*Cartridge$/i, '')) + ' <small>' + esc(p.d) + '</small></div>' +
+        '<div class="q">' + esc(L.fmtQ(it.qty) + ' ' + L.unitLabel(it.unit, it.qty)) + '</div></div><div class="orig">' + meta + '</div>';
       if (it.alts && it.alts.length && !it.manual) {
-        h += '<div class="chips"><span class="flabel" style="margin:0;align-self:center">Oder:</span>';
+        h += '<div class="chips">';
         it.alts.forEach(function (c) {
           var ap = L.byCode(c);
-          if (ap) h += '<button class="chip" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(c) + '">' + esc(c) + ' · ' + esc(shortName(ap)) + (ap.s === 'cart' ? ' (Cartridge)' : '') + '</button>';
+          if (ap) h += '<button class="chip" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(c) + '">' + esc(shortName(ap)) + (ap.s === 'cart' ? ' · Cartridge' : '') + '</button>';
         });
         h += '</div>';
       }
@@ -455,53 +488,202 @@
       var qp = L.byCode(it.code);
       var opts = [1, 2, 3, 5, 10];
       if (it.qty && opts.indexOf(it.qty) < 0 && it.qty <= 100) opts.push(it.qty);
-      var hq = '<div class="it tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code q">' + esc(qp.c) + '</span><div class="nm">' +
-        esc(qp.n.replace(/\s*Cartridge$/i, '')) + ' <small>' + esc(qp.d) + '</small></div><div class="q orange">?</div></div>' + orig +
-        '<div class="flabel" style="font-weight:600;font-size:13px;color:var(--orange)">Wie viele ' + esc(L.unitLabel(it.unit, 2)) + '? „' + esc(L.fmtQ(it.qty)) + '“ könnte auch ein Preis sein</div><div class="chips" style="margin-top:6px">';
+      var hq = open + '<div class="top"><div class="nm">' + esc(qp.n.replace(/\s*Cartridge$/i, '')) + ' <small>' + esc(qp.d) + '</small></div><div class="q warnc">?</div></div>' +
+        '<div class="orig">' + esc(qp.c) + '<span class="sepd">·</span>' + quote + '</div>' +
+        '<div class="flabel">Wie viele ' + esc(L.unitLabel(it.unit, 2)) + '? „' + esc(L.fmtQ(it.qty)) + '“ könnte ein Preis sein.</div><div class="chips">';
       opts.forEach(function (n) {
         hq += '<button class="chip warn" data-act="pickQty" data-key="' + key + '" data-code="' + esc(qp.c) + '" data-q="' + n + '">' + n + ' ' + esc(L.unitLabel(it.unit, n)) + '</button>';
       });
       return hq + '</div></div>';
     }
     if (it.status === 'confirm' || it.status === 'choose' || (it.status === 'unknown' && it.alts && it.alts.length)) {
-      var label = it.status === 'confirm' ? 'Meinst du das?' : it.status === 'choose' ? 'Welches Produkt?' : 'Nicht sicher erkannt – meinst du eines davon?';
-      var hc = '<div class="it tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code q">?</span><div class="nm">' +
-        esc(it.line) + '</div><div class="q">' + esc(L.fmtQ(it.qty)) + '×</div></div>' +
-        '<div class="flabel" style="font-weight:600;font-size:13px;color:var(--orange)">' + label + '</div><div class="chips" style="margin-top:6px">';
+      var label = it.status === 'confirm' ? 'Meinst du das?' : it.status === 'choose' ? 'Welches Produkt?' : 'Nicht sicher erkannt. Meinst du eines davon?';
+      var hc = open + '<div class="top"><div class="nm">' + esc(it.line) + '</div><div class="q warnc">' + esc(L.fmtQ(it.qty)) + '×</div></div>' +
+        '<div class="flabel">' + label + '</div><div class="chips">';
       it.alts.forEach(function (c) {
         var ap = L.byCode(c);
-        if (ap) hc += '<button class="chip warn" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(c) + '">' + esc(c) + ' · ' + esc(shortName(ap)) + (ap.s === 'cart' ? ' (Cartridge)' : ap.s === 'oral' ? ' (Tabletten)' : ap.s === 'oil' ? ' (Öl)' : '') + '</button>';
+        if (ap) hc += '<button class="chip warn" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(c) + '">' + esc(shortName(ap)) + (ap.s === 'cart' ? ' · Cartridge' : ap.s === 'oral' ? ' · Tabletten' : ap.s === 'oil' ? ' · Öl' : '') + '</button>';
       });
-      hc += '<button class="chip" data-act="editItem" data-key="' + key + '">Andere suchen</button>';
+      hc += '<button class="chip" data-act="editItem" data-key="' + key + '">Suchen …</button>';
       return hc + '</div></div>';
     }
     if (it.status === 'askform') {
       var vp = L.byCode(it.alts[0]), cp = L.byCode(it.alts[1]);
-      return '<div class="it tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code q">?</span><div class="nm">' +
-        esc(vp.n) + ' <small>' + esc(vp.d) + '</small></div>' +
-        '<div class="q">' + esc(L.fmtQ(it.qty)) + '×</div></div>' + orig +
-        '<div class="flabel" style="font-weight:600;font-size:13px;color:var(--orange)">Vials oder Cartridge?</div><div class="chips" style="margin-top:6px">' +
-        '<button class="chip warn" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(vp.c) + '">Vials · ' + esc(vp.c) + ' ' + usd(vp.p[0]) + '</button>' +
-        '<button class="chip warn" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(cp.c) + '">Cartridge · ' + esc(cp.c) + ' ' + usd(cp.p[0]) + '</button>' +
+      return open + '<div class="top"><div class="nm">' + esc(vp.n) + ' <small>' + esc(vp.d) + '</small></div><div class="q warnc">' + esc(L.fmtQ(it.qty)) + '×</div></div>' +
+        '<div class="orig">' + quote + '</div><div class="flabel">Vials oder Cartridge?</div><div class="chips">' +
+        '<button class="chip warn" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(vp.c) + '">Vials · ' + usd(vp.p[0]) + '</button>' +
+        '<button class="chip warn" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(cp.c) + '">Cartridge · ' + usd(cp.p[0]) + '</button>' +
         '</div></div>';
     }
     if (it.status === 'needdose' || it.status === 'nodose') {
       var first = L.byCode(it.alts[0]);
-      var h2 = '<div class="it tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code q">?</span><div class="nm">' +
-        esc(first ? first.n : it.line) + ' <small class="orange">' + (it.status === 'nodose' ? 'Dosis nicht in der Liste' : 'Welche Dosis?') + '</small></div>' +
-        '<div class="q">' + esc(L.fmtQ(it.qty)) + '×</div></div>' + orig + '<div class="chips">';
+      var h2 = open + '<div class="top"><div class="nm">' + esc(first ? first.n : it.line) + '</div><div class="q warnc">' + esc(L.fmtQ(it.qty)) + '×</div></div>' +
+        '<div class="orig">' + quote + '</div><div class="flabel">' + (it.status === 'nodose' ? 'Diese Dosis gibt es nicht. Welche?' : 'Welche Dosis?') + '</div><div class="chips">';
       it.alts.forEach(function (c) {
         var ap = L.byCode(c);
         if (ap) h2 += '<button class="chip warn" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(c) + '">' + esc(ap.d || c) + '</button>';
       });
       return h2 + '</div></div>';
     }
-    return '<div class="it tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code x">!</span><div class="nm red">Nicht erkannt</div><div class="q blue" style="font-weight:500">Zuordnen</div></div>' + orig + '</div>';
+    return open + '<div class="top"><div class="nm">' + esc(it.line) + '</div><div class="q blue" style="font-weight:500">Zuordnen</div></div><div class="flabel" style="color:var(--red)">Nicht erkannt</div></div>';
   }
   function shortName(p) {
     var n = p.n.replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s*Cartridge$/i, '').trim();
     if (n.length > 22) n = n.slice(0, 21) + '…';
     return n + (p.d ? ' ' + p.d : '') + (p.s === 'cart' ? '' : '');
+  }
+
+  /* ---------- Shop (Person sucht selbst aus) ---------- */
+  var ICON_BAG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 8h13l-1 12.5a1.5 1.5 0 0 1-1.5 1.4H8a1.5 1.5 0 0 1-1.5-1.4z"/><path d="M9 10.5V7a3 3 0 0 1 6 0v3.5"/></svg>';
+  function cartItems(p) {
+    return (p.cart || []).filter(function (x) { return L.byCode(x.c) && x.q > 0; }).map(function (x) {
+      return { status: 'ok', code: x.c, qty: x.q, unit: x.u, line: 'Warenkorb', cart: true };
+    });
+  }
+  function cartFind(p, code, unit) {
+    p.cart = p.cart || [];
+    for (var i = 0; i < p.cart.length; i++) if (p.cart[i].c === code && (!unit || p.cart[i].u === unit)) return p.cart[i];
+    return null;
+  }
+  function cartQty(p, code) { var t = 0; (p.cart || []).forEach(function (x) { if (x.c === code) t += x.q; }); return t; }
+  function cartSet(p, code, unit, q) {
+    var np = L.byCode(code); if (!np) return;
+    var x = cartFind(p, code, unit);
+    if (q <= 0) { if (x) p.cart.splice(p.cart.indexOf(x), 1); }
+    else if (x) x.q = q;
+    else p.cart.push({ c: code, q: q, u: unit });
+    save();
+  }
+  function stepOf(p) { return p.s === 'raw' ? 100 : 1; }
+  function cartTotals(p) {
+    var pr = L.priceItems(cartItems(p)), n = 0;
+    (p.cart || []).forEach(function (x) { n += L.byCode(x.c) && L.byCode(x.c).s === 'raw' ? 1 : x.q; });
+    return { total: pr.total, count: n };
+  }
+  function unitPriceShown(pp, unit) {
+    if (pp.s === 'raw') return pp.p[0] != null ? pp.p[0] : (pp.p[1] != null ? pp.p[1] / 5 : null);
+    if (pp.s === 'oil') return unit === 'vial' ? pp.p[0] : pp.p[1];
+    return pp.p[0];
+  }
+  function cartRow(x) {
+    var pp = L.byCode(x.c);
+    var tot = L.priceItems([{ status: 'ok', code: x.c, qty: x.q, unit: x.u }]).total;
+    return '<div class="row tap" data-act="shopProduct" data-code="' + esc(x.c) + '" data-unit="' + esc(x.u) + '">' +
+      '<div class="main"><div class="t">' + esc(pp.n.replace(/\s*Cartridge$/i, '')) + ' <span class="subc" style="font-size:15px">' + esc(pp.d) + '</span></div>' +
+      '<div class="s">' + esc(pp.c) + (pp.s === 'cart' ? ' · Cartridge' : '') + ' · ' + esc(L.fmtQ(x.q) + ' ' + L.unitLabel(x.u, x.q)) + '</div></div>' +
+      '<div class="right"><div class="t">' + usd(tot) + '</div></div>' + CHEV + '</div>';
+  }
+  function vShop(t) {
+    var o = findOrder(t.oid), p = findPerson(o, t.pid);
+    if (!p) { state.stack.pop(); return vOrder(top()); }
+    var h = navBar('', 'Shop', '<button class="act" data-act="back" style="font-weight:600">Fertig</button>');
+    h += '<div class="lt">Shop</div><div class="lsub">Auswahl für ' + esc(p.name) + '</div>';
+    h += '<div class="search">' + ICON_SEARCH + '<input id="sq" data-inp="shopQ" placeholder="Suchen, z. B. Reta, BPC …" value="' + esc(state.shopQ) + '" autocomplete="off" spellcheck="false"></div>';
+    var secs = [['pep', 'Peptide'], ['oral', 'Tabletten'], ['oil', 'Öle'], ['cart', 'Cartridges'], ['raw', 'Raws']];
+    h += '<div class="seg">' + secs.map(function (sx) { return '<button class="' + (state.shopSec === sx[0] ? 'on' : '') + '" data-act="shopSec" data-sec="' + sx[0] + '">' + sx[1] + '</button>'; }).join('') + '</div>';
+    h += '<div id="slist">' + shopList(p) + '</div>';
+    h += '<div id="cartbar">' + cartBar(p) + '</div>';
+    return h;
+  }
+  function shopList(p) {
+    var q = state.shopQ.trim();
+    var list = L.search(q, q ? 'all' : state.shopSec).filter(function (x) { return unitPriceShown(x, L.defaultUnit(x)) != null || x.p.some(function (v) { return v != null; }); });
+    if (!list.length) return '<div class="empty" style="padding-top:44px"><b>Nichts gefunden</b>Versuche einen anderen Namen.</div>';
+    var h = '<div class="sec" style="margin-top:16px"><div class="card">';
+    list.slice(0, 300).forEach(function (x) {
+      var u = L.defaultUnit(x), pr = unitPriceShown(x, u), inC = cartQty(p, x.c);
+      var unitTxt = x.s === 'raw' ? '100 g' : x.s === 'oral' ? 'Bottle' : 'Kit';
+      h += '<div class="row tap" data-act="shopProduct" data-code="' + esc(x.c) + '">' +
+        '<div class="main"><div class="t">' + esc(x.n.replace(/\s*Cartridge$/i, '')) + (x.d ? ' <span class="subc" style="font-size:15px">' + esc(x.d) + '</span>' : '') + '</div>' +
+        '<div class="s">' + esc((x.s === 'cart' ? 'Cartridge · ' : '') + (x.k || unitTxt)) + '</div></div>' +
+        '<div class="right" style="margin-right:2px"><div class="t">' + (pr != null ? usd(pr) : '–') + '</div><div class="s">' + unitTxt + '</div></div>' +
+        (inC ? '<button class="addbtn in" data-act="shopProduct" data-code="' + esc(x.c) + '">' + esc(L.fmtQ(x.s === 'raw' ? inC / 100 : inC)) + '</button>'
+             : '<button class="addbtn" data-act="quickAdd" data-code="' + esc(x.c) + '" aria-label="Hinzufügen">' + ICON_PLUS_S + '</button>') +
+        '</div>';
+    });
+    return h + '</div></div><div style="height:90px"></div>';
+  }
+  function cartBar(p) {
+    var ct = cartTotals(p), r = curRate(ctxOrder());
+    if (!ct.count) return '';
+    return '<button class="cartbtn" data-act="openCart"><span class="cb-l">' + ICON_BAG + '<span>Warenkorb</span><span class="cb-n">' + ct.count + '</span></span>' +
+      '<span class="cb-r">' + usd(ct.total) + (r ? '<small>' + eurFmt(ct.total * r) + '</small>' : '') + '</span></button>';
+  }
+  function refreshShop() {
+    var p = ctxPerson(); if (!p) return;
+    var sl = document.getElementById('slist'); if (sl) sl.innerHTML = shopList(p);
+    var cb = document.getElementById('cartbar'); if (cb) cb.innerHTML = cartBar(p);
+  }
+  function productSheet(code, unitPref) {
+    var p = ctxPerson(), pp = L.byCode(code); if (!p || !pp) return;
+    var unit = unitPref || (cartFind(p, code) ? cartFind(p, code).u : L.defaultUnit(pp));
+    var existing = cartFind(p, code, unit);
+    var st = { q: existing ? existing.q : stepOf(pp), u: unit };
+    var r = curRate(ctxOrder());
+    function lineTotal() { return L.priceItems([{ status: 'ok', code: code, qty: st.q, unit: st.u }]).total; }
+    function body() {
+      var h = '<div style="text-align:center;padding:6px 24px 18px">' +
+        '<div style="font-size:24px;font-weight:700;letter-spacing:-.02em;line-height:1.2">' + esc(pp.n.replace(/\s*Cartridge$/i, '')) + '</div>' +
+        '<div class="subc" style="margin-top:6px;font-size:15px">' + esc([pp.d, pp.s === 'cart' ? 'Cartridge' : '', pp.k].filter(Boolean).join(' · ')) + '</div></div>';
+      if (pp.s === 'oil' && pp.p[0] != null && pp.p[1] != null) {
+        h += '<div style="margin:0 16px 14px"><div class="segc"><button data-act="shopUnit" data-u="kit" class="' + (st.u === 'kit' ? 'on' : '') + '">Kit · ' + usd(pp.p[1]) + '</button><button data-act="shopUnit" data-u="vial" class="' + (st.u === 'vial' ? 'on' : '') + '">Vial · ' + usd(pp.p[0]) + '</button></div></div>';
+      }
+      var lab = pp.s === 'raw' ? 'Gramm' : L.unitLabel(st.u, 2);
+      h += '<div class="card"><div class="row"><div class="main"><div class="t">' + esc(lab) + '</div>' +
+        ((pp.s === 'pep' || pp.s === 'oral') && pp.p[1] != null && pp.p[1] !== pp.p[0] ? '<div class="s">ab 10 Stück ' + usd(pp.p[1]) + ' pro ' + (pp.s === 'oral' ? 'Bottle' : 'Kit') + '</div>' : '') + '</div>' +
+        '<div class="stepper big"><button data-act="shopStep" data-d="-1" aria-label="Weniger">−</button><span id="pq_v" class="num">' + esc(L.fmtQ(st.q)) + '</span><button data-act="shopStep" data-d="1" aria-label="Mehr">+</button></div></div></div>';
+      h += '<div class="btnrow" style="margin-top:18px"><button class="btn primary" data-act="sheetOk" id="pq_btn">' + ICON_BAG + '<span>' + (existing ? 'Aktualisieren' : 'In den Warenkorb') + ' · ' + usd(lineTotal()) + '</span></button></div>';
+      if (r) h += '<div class="sf" style="text-align:center" id="pq_eur">≈ ' + eurFmt(lineTotal() * r) + '</div>';
+      if (existing) h += '<div class="btnrow" style="margin-top:10px"><button class="btn danger" data-act="shopRemove">Aus dem Warenkorb entfernen</button></div>';
+      return h;
+    }
+    function update() {
+      var el = document.getElementById('pq_v'); if (el) el.textContent = L.fmtQ(st.q);
+      var b = document.querySelector('#pq_btn span'); if (b) b.textContent = (existing ? 'Aktualisieren' : 'In den Warenkorb') + ' · ' + usd(lineTotal());
+      var e = document.getElementById('pq_eur'); if (e && r) e.textContent = '≈ ' + eurFmt(lineTotal() * r);
+    }
+    openSheet(pp.c, body(), null, function () {
+      if (existing && existing.u !== st.u) cartSet(p, code, existing.u, 0);
+      cartSet(p, code, st.u, st.q);
+      closeSheet(); toast(existing ? 'Aktualisiert' : 'Im Warenkorb');
+      if (top().v === 'shop') refreshShop(); else refreshPerson();
+    });
+    sheetCtx.shop = {
+      step: function (d) { var stp = stepOf(pp); st.q = Math.max(stp, L.round2(st.q + d * stp)); update(); },
+      unit: function (u) { st.u = u; existing = cartFind(p, code, u); document.querySelector('#sheet .sbody').innerHTML = body(); },
+      remove: function () { cartSet(p, code, st.u, 0); closeSheet(); toast('Entfernt'); if (top().v === 'shop') refreshShop(); else refreshPerson(); }
+    };
+  }
+  function cartSheet() {
+    var p = ctxPerson(); if (!p) return;
+    var r = curRate(ctxOrder());
+    function body() {
+      var ct = cartTotals(p);
+      if (!ct.count) return '<div class="empty" style="padding:30px 30px 10px"><b>Warenkorb ist leer</b></div>';
+      var h = '<div class="card" style="margin-top:8px">';
+      (p.cart || []).forEach(function (x, i) {
+        var pp = L.byCode(x.c); if (!pp) return;
+        var tot = L.priceItems([{ status: 'ok', code: x.c, qty: x.q, unit: x.u }]).total;
+        h += '<div class="row"><div class="main"><div class="t" style="font-size:16px">' + esc(pp.n.replace(/\s*Cartridge$/i, '')) + ' <span class="subc" style="font-size:14px">' + esc(pp.d) + '</span></div>' +
+          '<div class="s">' + esc(pp.c + (pp.s === 'cart' ? ' · Cartridge' : '') + ' · ' + usd(tot)) + '</div></div>' +
+          '<div class="stepper"><button data-act="cartStep" data-i="' + i + '" data-d="-1">−</button><span class="num" style="min-width:44px;text-align:center;font-weight:600">' + esc(L.fmtQ(x.q)) + '</span><button data-act="cartStep" data-i="' + i + '" data-d="1">+</button></div></div>';
+      });
+      h += '<div class="sumline big"><span class="k">Summe</span><span class="v">' + usd(ct.total) + '</span></div>';
+      if (r) h += '<div class="sumline"><span class="k">in Euro</span><span class="v">' + eurFmt(ct.total * r) + '</span></div>';
+      return h + '</div><div class="sf" style="text-align:center">Shipping und der 10+ Preis kommen in der Gesamtbestellung dazu.</div>';
+    }
+    openSheet('Warenkorb', body(), 'Fertig', function () { closeSheet(); if (top().v === 'shop') refreshShop(); else refreshPerson(); });
+    sheetCtx.cart = {
+      step: function (i, d) {
+        var x = p.cart[i]; if (!x) return;
+        var stp = stepOf(L.byCode(x.c));
+        x.q = L.round2(x.q + d * stp);
+        if (x.q <= 0) p.cart.splice(i, 1);
+        save();
+        document.querySelector('#sheet .sbody').innerHTML = body();
+        if (top().v === 'shop') refreshShop();
+      }
+    };
   }
 
   /* Preisliste */
@@ -541,19 +723,20 @@
   function priceRow(p) {
     var right;
     if (p.s === 'raw') right = '<div class="t">' + (p.p[0] != null ? usd(p.p[0]) : '–') + '</div><div class="s">100 g</div>';
-    else if (p.s === 'oil') right = '<div class="t">' + (p.p[1] != null ? usd(p.p[1]) : '–') + '</div><div class="s">Kit' + (p.p[0] != null ? ' · Vial ' + usd(p.p[0]) : '') + '</div>';
+    else if (p.s === 'oil') right = '<div class="t">' + (p.p[1] != null ? usd(p.p[1]) : '–') + '</div><div class="s">' + (p.p[0] != null ? 'Vial ' + usd(p.p[0]) : 'Kit') + '</div>';
     else if (p.s === 'cart') right = '<div class="t">' + usd(p.p[0]) + '</div><div class="s">Kit</div>';
-    else right = '<div class="t">' + (p.p[0] != null ? usd(p.p[0]) : '–') + '</div><div class="s">' + (p.p[1] != null && p.p[1] !== p.p[0] ? '10+: ' + usd(p.p[1]) : (p.s === 'oral' ? 'Bottle' : 'Kit')) + '</div>';
-    return '<div class="row tap" data-act="priceDetail" data-code="' + esc(p.c) + '"><span class="code">' + esc(p.c) + '</span>' +
-      '<div class="main"><div class="t" style="font-size:16px">' + esc(p.n) + '</div><div class="s">' + esc([p.d, p.k].filter(Boolean).join(' · ') || L.SEC_LABEL[p.s]) + '</div></div>' +
+    else right = '<div class="t">' + (p.p[0] != null ? usd(p.p[0]) : '–') + '</div><div class="s">' + (p.p[1] != null && p.p[1] !== p.p[0] ? '10+ ' + usd(p.p[1]) : (p.s === 'oral' ? 'Bottle' : 'Kit')) + '</div>';
+    return '<div class="row tap" data-act="priceDetail" data-code="' + esc(p.c) + '">' +
+      '<div class="main"><div class="t">' + esc(p.n) + (p.d ? ' <span class="subc" style="font-size:15px">' + esc(p.d) + '</span>' : '') + '</div><div class="s">' + esc(p.c) + (p.k ? ' · ' + esc(p.k) : '') + '</div></div>' +
       '<div class="right">' + right + '</div></div>';
   }
+
 
   /* Einstellungen */
   function vSettings() {
     var h = navBar('', 'Einstellungen', '');
     h += '<div class="lt">Einstellungen</div>';
-    h += '<div class="sec" style="margin-top:18px"><div class="sh">Wechselkurs Dollar → Euro</div>' + rateCard().replace('class="rate tap"', 'class="rate tap" style="margin-top:0"') + '</div>';
+    h += '<div class="sec" style="margin-top:18px"><div class="sh">Wechselkurs Dollar → Euro</div>' + rateCard() + '</div>';
     h += '<div class="sec"><div class="card"><div class="row"><div class="main"><div class="t">Eigener Kurs</div><div class="s">Leer lassen = Live-Kurs</div></div>' +
       '<input class="inp" data-inp="manualRate" inputmode="decimal" placeholder="z. B. 0,92" value="' + (db.settings.manual ? esc(String(db.settings.manual).replace('.', ',')) : '') + '" style="text-align:right;width:110px;flex:none"></div></div>' +
       '<div class="sf">Der Live-Kurs ist der offizielle Tageskurs der Europäischen Zentralbank. Er wird beim Öffnen der App und alle 10 Minuten neu geladen. Ohne Internet gilt der zuletzt geladene Kurs.</div></div>' +
@@ -566,7 +749,7 @@
       '</div></div>';
     h += '<div class="sec"><div class="sh">App-Update</div><div class="card">' +
       '<div class="row"><div class="main"><div class="t">Version</div></div><div class="right subc">' + esc(appVersion()) + '</div></div>' +
-      (upd.available ? '<div class="row tap" data-act="showUpdate"><div class="main"><div class="t blue">Update installieren</div><div class="s">Build ' + upd.latest + ' ist verfügbar</div></div><span class="pill ok">Neu</span></div>' : '') +
+      (upd.available ? '<div class="row tap" data-act="showUpdate"><div class="main"><div class="t blue">Update installieren</div><div class="s">Build ' + upd.latest + ' ist verfügbar</div></div><span style="min-width:22px;height:22px;border-radius:11px;background:var(--red);color:#fff;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center">1</span></div>' : '') +
       '<div class="row tap" data-act="checkUpdate"><div class="main"><div class="t blue">Nach Updates suchen</div><div class="s" id="updState">' + esc(upd.state || 'Prüft automatisch beim Start der App') + '</div></div>' +
       '<span class="blue' + (upd.checking ? ' spin' : '') + '" id="updIcon" style="display:flex">' + ICON_REFRESH + '</span></div>' +
       '</div></div>';
@@ -779,8 +962,8 @@
   }
 
   /* ---------- Aktionen ---------- */
-  function ctxOrder() { var t = top(); return findOrder(t.v === 'person' ? t.oid : t.id); }
-  function ctxPerson() { var t = top(); return t.v === 'person' ? findPerson(findOrder(t.oid), t.pid) : null; }
+  function ctxOrder() { var t = top(); return findOrder(t.v === 'person' || t.v === 'shop' ? t.oid : t.id); }
+  function ctxPerson() { var t = top(); return t.v === 'person' || t.v === 'shop' ? findPerson(findOrder(t.oid), t.pid) : null; }
   function refreshPerson() {
     var t = top();
     if (t.v !== 'person' || state.tab !== 'orders') { render(true); return; }
@@ -870,6 +1053,26 @@
     adjEdit: function (el) { adjSheet(el.dataset.scope, el.dataset.id); },
     adjSet: function (el) { if (sheetCtx && sheetCtx.adj) sheetCtx.adj.set(parseFloat(el.dataset.s), el); },
     adjRemove: function () { if (sheetCtx && sheetCtx.adj) sheetCtx.adj.remove(); },
+    openShop: function () {
+      var t = top(); if (t.v !== 'person') return;
+      state.shopQ = '';
+      push({ v: 'shop', oid: t.oid, pid: t.pid });
+    },
+    shopSec: function (el) { state.shopSec = el.dataset.sec; state.shopQ = ''; var i = document.getElementById('sq'); if (i) i.value = ''; document.querySelectorAll('.seg button').forEach(function (b) { b.classList.toggle('on', b === el); }); refreshShop(); window.scrollTo(0, 0); },
+    shopProduct: function (el, e) { if (e) e.stopPropagation(); productSheet(el.dataset.code, el.dataset.unit || null); },
+    quickAdd: function (el, e) {
+      e.stopPropagation();
+      var p = ctxPerson(), pp = L.byCode(el.dataset.code); if (!p || !pp) return;
+      var u = L.defaultUnit(pp), x = cartFind(p, pp.c, u);
+      cartSet(p, pp.c, u, (x ? x.q : 0) + stepOf(pp));
+      toast('Im Warenkorb'); refreshShop();
+      var cb = document.querySelector('.cartbtn'); if (cb) { cb.classList.remove('bump'); void cb.offsetWidth; cb.classList.add('bump'); }
+    },
+    shopStep: function (el) { if (sheetCtx && sheetCtx.shop) sheetCtx.shop.step(parseFloat(el.dataset.d)); },
+    shopUnit: function (el) { if (sheetCtx && sheetCtx.shop) sheetCtx.shop.unit(el.dataset.u); },
+    shopRemove: function () { if (sheetCtx && sheetCtx.shop) sheetCtx.shop.remove(); },
+    openCart: function () { cartSheet(); },
+    cartStep: function (el) { if (sheetCtx && sheetCtx.cart) sheetCtx.cart.step(parseInt(el.dataset.i, 10), parseFloat(el.dataset.d)); },
     pickQty: function (el, e) {
       e.stopPropagation();
       var p = ctxPerson(), np = L.byCode(el.dataset.code);
@@ -909,11 +1112,11 @@
       var target = el.dataset.scope === 'person' ? ctxPerson() : ctxOrder();
       if (!target) return;
       target.tracking = el.value; save(true);
-      var btn = document.querySelector('[data-act="openDhl"][data-scope="' + el.dataset.scope + '"]');
-      if (btn) btn.disabled = !el.value.trim();
+      var btn = document.querySelector('[data-dhlrow="' + el.dataset.scope + '"]');
+      if (btn) { btn.style.opacity = el.value.trim() ? '' : '.4'; btn.style.pointerEvents = el.value.trim() ? '' : 'none'; }
       var pb = document.querySelector('[data-act="pasteTracking"][data-scope="' + el.dataset.scope + '"]');
       if (pb) pb.style.display = el.value.trim() ? 'none' : '';
-      if (pb && !el.value.trim()) { pb.textContent = 'Einfügen'; pb.style.cssText = 'font-size:15px;font-weight:600;flex:none'; }
+
     } else if (k === 'ship') {
       var o2 = ctxOrder(); if (!o2) return;
       o2.shipping = numIn(el.value); save(true); updateTotals();
@@ -923,6 +1126,9 @@
       save(true); updateTotals();
     } else if (k === 'defShip') {
       db.settings.shipping = el.value.trim() === '' ? 50 : numIn(el.value); save(true);
+    } else if (k === 'shopQ') {
+      state.shopQ = el.value;
+      clearTimeout(inpT); inpT = setTimeout(refreshShop, 120);
     } else if (k === 'priceQ') {
       state.priceQ = el.value;
       clearTimeout(inpT); inpT = setTimeout(function () { document.getElementById('plist').innerHTML = priceList(); }, 120);
@@ -930,10 +1136,9 @@
       var v = parseFloat(el.value.replace(',', '.'));
       db.settings.manual = v > 0 ? v : null; save(true);
       var age = document.querySelector('[data-rate-age]');
-      var vv = document.querySelector('.rate .v');
-      if (vv) vv.textContent = '1 $ = ' + rateFmt(curRate()) + ' €';
-      if (age) age.textContent = db.settings.manual ? 'Eigener Kurs (in Einstellungen)' : rateAge();
-      var dot = document.querySelector('.rate .dot'); if (dot) dot.classList.toggle('off', !!db.settings.manual || !rate);
+      document.querySelectorAll('[data-rate-v]').forEach(function (e) { e.textContent = '1 $ = ' + rateFmt(curRate()) + ' €'; });
+      var age = document.querySelector('[data-rate-age]');
+      if (age) age.textContent = db.settings.manual ? 'Eigener Kurs' : rateAge();
     }
   });
 
