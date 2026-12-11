@@ -474,26 +474,15 @@
   }
 
   /* ---------- Texte zum Kopieren ---------- */
-  function orderText(o) {
-    var c = orderCalc(o);
-    var t = 'Order ' + dShort(o.date) + '\n\n';
-    c.agg.lines.forEach(function (l) {
-      var u = l.unit === 'g' ? 'g' : L.unitLabelEn(l.unit, l.qty);
-      t += l.p.c + ' – ' + l.p.n + (l.p.d ? ' ' + l.p.d : '') + ' – ' + L.fmtQ(l.qty) + ' ' + u + (l.total != null ? ' = ' + usd(l.total) : '') + '\n';
-    });
-    t += '\nTotal: ' + usd(c.agg.total);
-    return t;
+  /* Kurzform: "RT10 = 2kit $120" – eine Zeile pro Code, gleiche Codes zusammengezählt */
+  function shortUnit(u) { return u === 'kit' ? 'kit' : u === 'bottle' ? 'bottle' : u === 'vial' ? 'vial' : u === 'g' ? 'g' : (u || ''); }
+  function shortLines(lines) {
+    return lines.map(function (l) {
+      return l.p.c + ' = ' + L.fmtQ(l.qty) + shortUnit(l.unit) + ' ' + (l.total != null ? usd(l.total) : 'kein Preis');
+    }).join('\n');
   }
-  function personText(o, p) {
-    var c = personCalc(p), r = curRate(o);
-    var t = 'Bestellung vom ' + dShort(o.date) + ' – ' + p.name + '\n\n';
-    c.priced.lines.forEach(function (l) { t += l.formula + '  (' + l.p.n + (l.p.d ? ' ' + l.p.d : '') + ')\n'; });
-    t += '\nSumme: ' + usd(c.priced.total) + (r ? ' ≈ ' + eurFmt(c.priced.total * r) : '');
-    if (r) t += '\nKurs: 1 $ = ' + rateFmt(r) + ' €';
-    var tr = p.tracking || o.tracking;
-    if (tr) t += '\nSendung: ' + L.dhlUrl(tr);
-    return t;
-  }
+  function orderText(o) { return shortLines(orderCalc(o).agg.lines); }
+  function personText(o, p) { return shortLines(personCalc(p).priced.lines); }
 
   /* ---------- Sheets ---------- */
   var sheetOpen = false, sheetCtx = null;

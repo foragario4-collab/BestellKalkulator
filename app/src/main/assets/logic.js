@@ -8,9 +8,9 @@
 
   // Zusätzliche Suchbegriffe (Deutsch, Kurzformen, Markennamen)
   var ALIAS = [
-    ['retatrutide', ['reta', 'retatrutid', 'retatrutida', 'retatrutid', 'retatrutie', 'retatrutin']],
-    ['tirzepatide', ['tirz', 'tirze', 'tirzepatid', 'tirzepatida', 'tirzeptide', 'mounjaro', 'zepbound']],
-    ['semaglutide', ['sema', 'semaglutid', 'semaglutida', 'ozempic', 'wegovy', 'rybelsus']],
+    ['retatrutide', ['reta', 'ret', 'retatrutid', 'retatrutida', 'retatrutid', 'retatrutie', 'retatrutin']],
+    ['tirzepatide', ['tirz', 'tirze', 'tzp', 'tirzepatid', 'tirzepatida', 'tirzeptide', 'mounjaro', 'zepbound']],
+    ['semaglutide', ['sema', 'sem', 'semaglutid', 'semaglutida', 'ozempic', 'wegovy', 'rybelsus']],
     ['cagrilintide', ['cagri', 'cagrilintid', 'cagrilinitide']],
     ['bpc', ['bpc157', 'bpc']],
     ['tb500', ['tb500', 'tb', 'tb4', 'thymosin beta']],
@@ -250,6 +250,17 @@
       return KEYSET[a + b] && !QUERY_STOP[b] ? sp + a + b : m;
     });
 
+    // Zusammengeschriebenes trennen: "reta10" -> "reta 10", "tirz30mg" -> "tirz 30mg"
+    s = s.replace(/(\s)([a-z]{2,})(\d+(?:\.\d+)?)(mg|mcg|iu|ml)?(?=\s)/g, function (m, sp, a, n, u) {
+      var tn = a + n;
+      if (KEYSET[tn + (u || '')] || KEYSET[tn]) return m;
+      var cp = CODEMAP[tn];
+      if (cp && !(cp.s === 'cart' && hint !== 'cart')) return m;
+      if (!(KEYSET[a] || (a.length >= 3 && startsWithKey(a)))) return m;
+      return sp + a + ' ' + n + (u || '');
+    });
+    var codeOk = function (p) { return p && !(p.s === 'cart' && hint !== 'cart'); };
+
     // Code direkt erkennen ("RT10", "rt 10")
     var codeP = null;
     var toks = s.trim().split(' ');
@@ -257,8 +268,8 @@
       var t = toks[i];
       if (!t || /^\d+(\.\d+)?$/.test(t)) continue;               // reine Zahlen nie als Code
       if (/^\d+(mg|mcg|iu|ml|g|kg)$/.test(t)) continue;
-      if (CODEMAP[t] && !(KEYSET[t] && (!/\d/.test(t) || KEYCOUNT[t] > 1))) { codeP = CODEMAP[t]; toks.splice(i, 1); break; }
-      if (/^[a-z]{2,}$/.test(t) && toks[i + 1] && /^\d+$/.test(toks[i + 1]) && CODEMAP[t + toks[i + 1]] && !KEYSET[t]) {
+      if (codeOk(CODEMAP[t]) && !(KEYSET[t] && (!/\d/.test(t) || KEYCOUNT[t] > 1))) { codeP = CODEMAP[t]; toks.splice(i, 1); break; }
+      if (/^[a-z]{2,}$/.test(t) && toks[i + 1] && /^\d+$/.test(toks[i + 1]) && codeOk(CODEMAP[t + toks[i + 1]]) && !KEYSET[t]) {
         codeP = CODEMAP[t + toks[i + 1]]; toks.splice(i, 2); break;
       }
     }
