@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'at.agar.bestellkalkulator'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "at.agar.bestellkalkulator"
+        minSdk 26
+        targetSdk 35
+        // Jeder GitHub-Build bekommt automatisch eine höhere Nummer (für das In-App-Update)
+        versionCode((System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger())
+        versionName "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "1")
+        buildConfigField "String", "UPDATE_REPO", '"foragario4-collab/BestellKalkulator"'
+
+    }
+
+    signingConfigs {
+        release {
+            storeFile file('../keystore/release.jks')
+            storePassword 'BestellKalk2026'
+            keyAlias 'bestell'
+            keyPassword 'BestellKalk2026'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

@@ -1,0 +1,892 @@
+/* Bestell-Kalkulator – Oberfläche */
+(function () {
+  'use strict';
+  var A = window.Android || null;
+  var L = window.Logic;
+  var app = document.getElementById('app');
+  var VERSION = '1.0';
+
+  /* ---------- Dark Mode ---------- */
+  function setDark(d) { document.documentElement.classList.toggle('dark', !!d); }
+  window.setDark = setDark;
+  if (!A && window.matchMedia) {
+    var mq = window.matchMedia('(prefers-color-scheme: dark)');
+    setDark(mq.matches);
+    if (mq.addEventListener) mq.addEventListener('change', function (e) { setDark(e.matches); });
+  }
+
+  /* ---------- Speicher ---------- */
+  function emptyDb() { return { v: 1, orders: [], settings: { manual: null }, rate: null }; }
+  function load() {
+    try {
+      var s = A ? A.load() : localStorage.getItem('bk_db');
+      if (s) {
+        var d = JSON.parse(s);
+        if (d && Array.isArray(d.orders)) {
+          d.settings = d.settings || { manual: null };
+          d.orders.forEach(function (o) { o.persons = o.persons || []; o.persons.forEach(function (p) { p.ov = p.ov || {}; }); });
+          return d;
+        }
+      }
+    } catch (e) { }
+    return emptyDb();
+  }
+  var db = load();
+  var saveT = null;
+  function saveNow() {
+    var s = JSON.stringify(db);
+    try { if (A) A.save(s); else localStorage.setItem('bk_db', s); } catch (e) { }
+  }
+  function save(later) {
+    clearTimeout(saveT);
+    if (later) saveT = setTimeout(saveNow, 400); else saveNow();
+  }
+
+  /* ---------- Helfer ---------- */
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+  function todayIso() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function dObj(iso) { var p = String(iso || todayIso()).split('-'); return new Date(+p[0], (+p[1] || 1) - 1, +p[2] || 1); }
+  var MON = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  var MONS = ['Jän', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+  var WD = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+  function dLong(iso) { var d = dObj(iso); return d.getDate() + '. ' + MON[d.getMonth()] + ' ' + d.getFullYear(); }
+  function dShort(iso) { var d = dObj(iso); return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear(); }
+  function dMid(iso) { var d = dObj(iso); return d.getDate() + '. ' + MONS[d.getMonth()]; }
+  function wd(iso) { return WD[dObj(iso).getDay()]; }
+  function usd(x) { return L.usd(x); }
+  function eurFmt(x) {
+    if (x == null || isNaN(x)) return '–';
+    return x.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+  }
+  function rateFmt(r) { return r ? r.toLocaleString('de-DE', { minimumFractionDigits: 4, maximumFractionDigits: 4 }) : '–'; }
+  function initials(n) { var p = String(n || '?').trim().split(/\s+/); return ((p[0] || '?')[0] + (p[1] ? p[1][0] : '')).toUpperCase(); }
+  var CHEV = '<svg class="chev" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 1.5 6.5 7l-5 5.5"/></svg>';
+  var BACK = '<svg width="13" height="21" viewBox="0 0 13 21" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2 2.5 10.5l8 8.5"/></svg>';
+  var ICON_COPY = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg>';
+  var ICON_SHARE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M8 11H6.5A2.5 2.5 0 0 0 4 13.5v5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5v-5a2.5 2.5 0 0 0-2.5-2.5H16"/></svg>';
+  var ICON_REFRESH = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>';
+  var ICON_SEARCH = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg>';
+  var ICON_PLUS = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+
+  var toastT;
+  function toast(msg) {
+    var t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove('show'); }, 1800);
+  }
+  function copy(text) {
+    if (A && A.copy) { A.copy(text); toast('Kopiert'); return; }
+    try { navigator.clipboard.writeText(text).then(function () { toast('Kopiert'); }); } catch (e) { toast('Kopieren nicht möglich'); }
+  }
+  function share(text) {
+    if (A && A.share) { A.share(text); return; }
+    if (navigator.share) navigator.share({ text: text }).catch(function () { }); else copy(text);
+  }
+  function openUrl(u) { if (A && A.openUrl) A.openUrl(u); else window.open(u, '_blank'); }
+
+  /* ---------- Wechselkurs ---------- */
+  var rate = db.rate || null; // {v, date, src, t}
+  var rateLoading = false;
+  function curRate(o) {
+    if (o && o.fixRate) return o.fixRate;
+    if (db.settings.manual) return db.settings.manual;
+    return rate ? rate.v : null;
+  }
+  function fetchRate() {
+    if (rateLoading) return;
+    rateLoading = true; updateRateViews();
+    if (A && A.fetchRate) { A.fetchRate(); return; }
+    var urls = ['https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR', 'https://open.er-api.com/v6/latest/USD'];
+    (function next(i) {
+      if (i >= urls.length) { window.onRate(0, '', ''); return; }
+      fetch(urls[i]).then(function (r) { return r.json(); }).then(function (j) {
+        var v = j && j.rates && j.rates.EUR;
+        if (v > 0) window.onRate(v, j.date || (j.time_last_update_utc || '').slice(5, 16), i === 0 ? 'EZB' : 'ER-API'); else next(i + 1);
+      }).catch(function () { next(i + 1); });
+    })(0);
+  }
+  window.onRate = function (v, date, src) {
+    rateLoading = false;
+    if (v > 0) {
+      rate = { v: Math.round(v * 1e6) / 1e6, date: date || '', src: src || '', t: Date.now() }; db.rate = rate; save();
+      var ae = document.activeElement;
+      if (sheetOpen || (ae && /INPUT|TEXTAREA/.test(ae.tagName))) {
+        updateRateViews();
+        var vv = document.querySelector('.rate .v'), ag = document.querySelector('[data-rate-age]');
+        if (vv) vv.textContent = '1 $ = ' + rateFmt(curRate()) + ' €';
+        if (ag && !db.settings.manual) ag.textContent = rateAge();
+      } else render(true);
+    }
+    else { updateRateViews(); toast('Kurs nicht geladen – letzter Kurs aktiv'); }
+  };
+  window.onResume = function () { if (!rate || Date.now() - rate.t > 10 * 60 * 1000) fetchRate(); };
+  function rateAge() {
+    if (!rate) return 'noch nicht geladen';
+    var m = Math.round((Date.now() - rate.t) / 60000);
+    var when = m < 1 ? 'gerade eben' : m < 60 ? 'vor ' + m + ' Min.' : 'vor ' + Math.round(m / 60) + ' Std.';
+    var ds = '';
+    if (rate.date && /^\d{4}-\d{2}-\d{2}$/.test(rate.date)) ds = ' · Stand ' + dShort(rate.date);
+    return (rate.src ? rate.src + ' · ' : '') + 'aktualisiert ' + when + ds;
+  }
+  function rateCard() {
+    var manual = db.settings.manual;
+    var r = curRate();
+    return '<div class="rate tap" data-act="refreshRate">' +
+      '<span class="dot' + (manual || !rate ? ' off' : '') + '"></span>' +
+      '<div class="main"><div class="v">1 $ = ' + rateFmt(r) + ' €</div><div class="s" data-rate-age>' +
+      (manual ? 'Eigener Kurs (in Einstellungen)' : esc(rateAge())) + '</div></div>' +
+      '<span class="blue' + (rateLoading ? ' spin' : '') + '" data-rate-icon style="display:flex">' + ICON_REFRESH + '</span></div>';
+  }
+  function updateRateViews() {
+    document.querySelectorAll('[data-rate-icon]').forEach(function (e) { e.classList.toggle('spin', rateLoading); });
+  }
+
+  /* ---------- Berechnung ---------- */
+  function personCalc(p) {
+    var items = L.parseText(p.text || '', p.ov);
+    var priced = L.priceItems(items);
+    var issues = items.filter(function (i) { return i.status === 'unknown' || i.status === 'nodose' || i.status === 'needdose'; }).length;
+    var count = items.filter(function (i) { return i.status === 'ok'; }).length;
+    return { items: items, priced: priced, issues: issues, count: count };
+  }
+  function orderCalc(o) {
+    var all = [], persons = [], sum = 0, issues = 0;
+    o.persons.forEach(function (p) {
+      var c = personCalc(p);
+      persons.push({ p: p, c: c });
+      sum += c.priced.total; issues += c.issues;
+      all = all.concat(c.items);
+    });
+    var agg = L.priceItems(all);
+    return { persons: persons, agg: agg, sumPersons: L.round2(sum), issues: issues };
+  }
+
+  /* ---------- Navigation ---------- */
+  var state = { tab: 'orders', stack: [{ v: 'orders' }], anim: '', priceQ: '', priceSec: 'all' };
+  function top() { return state.stack[state.stack.length - 1]; }
+  function push(v) { state.stack.push(v); state.anim = 'push'; render(); window.scrollTo(0, 0); }
+  function pop() {
+    if (state.stack.length > 1) { state.stack.pop(); state.anim = 'pop'; render(); window.scrollTo(0, 0); return true; }
+    return false;
+  }
+  function findOrder(id) { for (var i = 0; i < db.orders.length; i++) if (db.orders[i].id === id) return db.orders[i]; return null; }
+  function findPerson(o, id) { if (!o) return null; for (var i = 0; i < o.persons.length; i++) if (o.persons[i].id === id) return o.persons[i]; return null; }
+
+  window.appBack = function () {
+    if (sheetOpen) { closeSheet(); return true; }
+    if (state.tab !== 'orders') { setTab('orders'); return true; }
+    return pop();
+  };
+
+  function setTab(t) {
+    state.tab = t; state.anim = '';
+    document.querySelectorAll('#tabbar button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === t); });
+    render(); window.scrollTo(0, 0);
+  }
+
+  /* ---------- Rendern ---------- */
+  function render(keepScroll) {
+    var y = window.scrollY;
+    var html;
+    if (state.tab === 'prices') html = vPrices();
+    else if (state.tab === 'settings') html = vSettings();
+    else {
+      var t = top();
+      if (t.v === 'order') html = vOrder(t);
+      else if (t.v === 'person') html = vPerson(t);
+      else html = vOrders();
+    }
+    var cls = keepScroll ? 'screen' : 'screen' + (state.anim ? ' ' + state.anim : '');
+    if (keepScroll) cls = 'screen noanim';
+    app.innerHTML = '<div class="' + cls + '"' + (keepScroll ? ' style="animation:none"' : '') + '>' + html + '</div>';
+    state.anim = '';
+    if (keepScroll) window.scrollTo(0, y);
+    afterRender();
+    onScroll();
+  }
+
+  function navBar(backLabel, title, actHtml) {
+    return '<div class="nav" id="nav">' +
+      (backLabel ? '<button class="back" data-act="back">' + BACK + '<span style="overflow:hidden;text-overflow:ellipsis">' + esc(backLabel) + '</span></button>' : '<span></span>') +
+      '<div class="ntitle">' + esc(title || '') + '</div>' + (actHtml || '<span></span>') + '</div>';
+  }
+
+  /* Bestellungen */
+  function vOrders() {
+    var h = navBar('', 'Bestellungen', '<button class="act" data-act="newOrder" aria-label="Neue Bestellung">' + ICON_PLUS + '</button>');
+    h += '<div class="lt">Bestellungen</div>';
+    h += rateCard();
+    if (!db.orders.length) {
+      h += '<div class="empty"><div class="ic">' + ICON_PLUS + '</div><b>Noch keine Bestellungen</b>Lege eine Sammelbestellung an und füge Personen mit ihrem Bestelltext hinzu.</div>';
+      h += '<div class="btnrow"><button class="btn primary" data-act="newOrder">Neue Bestellung</button></div>';
+      return h;
+    }
+    var sorted = db.orders.slice().sort(function (a, b) { return (b.date || '').localeCompare(a.date || '') || (b.created || 0) - (a.created || 0); });
+    var groups = {}, keys = [];
+    sorted.forEach(function (o) {
+      var d = dObj(o.date), k = MON[d.getMonth()] + ' ' + d.getFullYear();
+      if (!groups[k]) { groups[k] = []; keys.push(k); }
+      groups[k].push(o);
+    });
+    keys.forEach(function (k) {
+      h += '<div class="sec"><div class="sh">' + esc(k) + '</div><div class="card">';
+      groups[k].forEach(function (o) {
+        var c = orderCalc(o), r = curRate(o), d = dObj(o.date);
+        var sub = o.persons.length + (o.persons.length === 1 ? ' Person' : ' Personen');
+        var badges = '';
+        if (c.issues) badges += ' <span class="pill warn">' + c.issues + ' offen</span>';
+        if (o.tracking) badges += ' <span class="pill tr">DHL</span>';
+        h += '<div class="row tap" data-act="openOrder" data-id="' + o.id + '">' +
+          '<div class="dtile"><b>' + d.getDate() + '</b><span>' + MONS[d.getMonth()] + '</span></div>' +
+          '<div class="main"><div class="t">' + esc(o.title || wd(o.date)) + '</div><div class="s">' + esc(sub) + badges + '</div></div>' +
+          '<div class="right"><div class="t">' + usd(c.agg.total) + '</div><div class="s">' + (r ? eurFmt(c.agg.total * r) : '–') + '</div></div>' + CHEV + '</div>';
+      });
+      h += '</div></div>';
+    });
+    h += '<div class="spacer"></div>';
+    return h;
+  }
+
+  /* Eine Bestellung */
+  function vOrder(t) {
+    var o = findOrder(t.id);
+    if (!o) { state.stack = [{ v: 'orders' }]; return vOrders(); }
+    var c = orderCalc(o), r = curRate(o);
+    var h = navBar('Zurück', dShort(o.date), '<button class="act" data-act="editOrder">Ändern</button>');
+    h += '<div class="lt tap" data-act="editOrder">' + esc(dLong(o.date)) + '</div>';
+    h += '<div class="lsub">' + esc(wd(o.date)) + (o.title ? ' · ' + esc(o.title) : '') + '</div>';
+
+    // Summe
+    h += '<div class="sec" style="margin-top:18px"><div class="card"><div class="total"><div class="grid"><div style="min-width:0">' +
+      '<div class="l">Gesamtbestellung</div><div class="big">' + usd(c.agg.total) + '</div>' +
+      '<div class="eur">≈ ' + (r ? eurFmt(c.agg.total * r) : '– €') + '</div></div>' +
+      '<div style="text-align:right;flex:none"><div class="l">Kurs</div><div style="font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums">' + rateFmt(r) + ' €</div></div></div></div>' +
+      '<div class="row"><div class="main"><div class="t" style="font-size:16px">Kurs für diese Bestellung fixieren</div><div class="s">' +
+      (o.fixRate ? 'Fixiert: 1 $ = ' + rateFmt(o.fixRate) + ' €' : 'Aus: es gilt der aktuelle Kurs') + '</div></div>' +
+      '<button class="sw' + (o.fixRate ? ' on' : '') + '" data-act="toggleFix" aria-label="Kurs fixieren"></button></div></div></div>';
+
+    // Personen
+    h += '<div class="sec"><div class="sh">Personen<span class="r">' + o.persons.length + '</span></div><div class="card">';
+    c.persons.forEach(function (x) {
+      var p = x.p, pc = x.c;
+      var sub = pc.count + (pc.count === 1 ? ' Position' : ' Positionen');
+      if (pc.issues) sub += ' · <span class="orange">' + pc.issues + ' offen</span>';
+      if (!p.text) sub = '<span class="subc">Noch kein Bestelltext</span>';
+      h += '<div class="row tap ind" data-act="openPerson" data-id="' + p.id + '"><div class="avatar">' + esc(initials(p.name)) + '</div>' +
+        '<div class="main"><div class="t">' + esc(p.name) + (p.paid ? ' <span class="pill ok">bezahlt</span>' : '') + '</div><div class="s">' + sub + '</div></div>' +
+        '<div class="right"><div class="t">' + usd(pc.priced.total) + '</div><div class="s">' + (r ? eurFmt(pc.priced.total * r) : '–') + '</div></div>' + CHEV + '</div>';
+    });
+    h += '<div class="row tap" data-act="addPerson"><div class="main"><div class="t blue">Person hinzufügen</div></div></div>';
+    h += '</div></div>';
+
+    // Gesamtliste
+    if (c.agg.lines.length) {
+      h += '<div class="sec"><div class="sh">Gesamtliste für den Lieferanten</div><div class="card">';
+      c.agg.lines.forEach(function (l) {
+        h += '<div class="it"><div class="top"><span class="code">' + esc(l.p.c) + '</span><div class="nm">' + esc(l.p.n) + ' <small>' + esc(l.p.d) + '</small></div>' +
+          '<div class="q">' + esc(L.fmtQ(l.qty) + ' ' + L.unitLabel(l.unit, l.qty)) + '</div></div>' +
+          '<div class="orig" style="font-variant-numeric:tabular-nums">' + esc(l.formula) + (l.tier10 ? ' ✓' : '') + '</div></div>';
+      });
+      if (c.sumPersons - c.agg.total > 0.005) {
+        h += '<div class="sumline"><span class="k">Summe der Einzelpreise</span><span class="v">' + usd(c.sumPersons) + '</span></div>';
+        h += '<div class="sumline"><span class="k">Ersparnis durch 10+ Preise</span><span class="v green">−' + usd(L.round2(c.sumPersons - c.agg.total)) + '</span></div>';
+      }
+      h += '<div class="sumline big"><span class="k">Gesamt</span><span class="v">' + usd(c.agg.total) + '</span></div>';
+      if (r) h += '<div class="sumline"><span class="k">in Euro</span><span class="v">' + eurFmt(c.agg.total * r) + '</span></div>';
+      h += '</div>';
+      if (c.agg.missing.length) h += '<div class="sf orange">Ohne Preis in der Liste: ' + esc(c.agg.missing.join(', ')) + '</div>';
+      h += '<div class="btnrow"><button class="btn" data-act="copyOrder">' + ICON_COPY + 'Kopieren</button><button class="btn" data-act="shareOrder">' + ICON_SHARE + 'Teilen</button></div>';
+      h += '</div>';
+    }
+
+    // Sendung
+    h += trackingBlock(o.tracking, 'order');
+
+    h += '<div class="sec"><div class="card"><div class="row tap" data-act="deleteOrder"><div class="main"><div class="t red" style="text-align:center">Bestellung löschen</div></div></div></div></div>';
+    h += '<div class="spacer"></div>';
+    return h;
+  }
+
+  function trackingBlock(val, scope) {
+    var has = !!(val && String(val).trim());
+    return '<div class="sec"><div class="sh">Sendung</div><div class="card"><div class="row">' +
+      '<input class="inp" data-inp="tracking" data-scope="' + scope + '" placeholder="DHL Trackingnummer oder Link" value="' + esc(val || '') + '" autocomplete="off" autocapitalize="characters" spellcheck="false">' +
+      (has ? '<button class="blue" data-act="pasteTracking" data-scope="' + scope + '" style="display:none"></button>' : '<button class="blue" data-act="pasteTracking" data-scope="' + scope + '" style="font-size:15px;font-weight:600;flex:none">Einfügen</button>') +
+      '</div></div>' +
+      '<div class="btnrow"><button class="btn dhl" data-act="openDhl" data-scope="' + scope + '"' + (has ? '' : ' disabled') + '>Sendung bei DHL verfolgen</button></div></div>';
+  }
+
+  /* Eine Person */
+  function vPerson(t) {
+    var o = findOrder(t.oid), p = findPerson(o, t.pid);
+    if (!p) { state.stack.pop(); return vOrder(top()); }
+    var h = navBar(dMid(o.date), p.name, '<button class="act" data-act="renamePerson">Name</button>');
+    h += '<div class="lt tap" data-act="renamePerson">' + esc(p.name) + '</div>';
+    h += '<div class="lsub">Bestellung vom ' + esc(dShort(o.date)) + '</div>';
+    h += '<div class="sec" style="margin-top:18px"><div class="sh">Bestelltext<button class="r blue" data-act="pasteText" style="font-size:15px;font-weight:600">Einfügen</button></div>' +
+      '<div class="card"><textarea class="ta" id="ptext" data-inp="ptext" placeholder="Bestellung hier einfügen, z. B.&#10;2x Reta 10mg&#10;BPC 157 5mg 3 Kits&#10;Anavar 10mg 2 Dosen" spellcheck="false" autocapitalize="none">' + esc(p.text || '') + '</textarea></div></div>';
+    h += '<div id="pres">' + personResult(o, p) + '</div>';
+    h += '<div class="sec"><div class="card"><div class="row"><div class="main"><div class="t">Bezahlt</div></div><button class="sw' + (p.paid ? ' on' : '') + '" data-act="togglePaid"></button></div></div></div>';
+    h += trackingBlock(p.tracking, 'person');
+    h += '<div class="sec"><div class="card"><div class="row tap" data-act="deletePerson"><div class="main"><div class="t red" style="text-align:center">Person entfernen</div></div></div></div></div>';
+    h += '<div class="spacer"></div>';
+    return h;
+  }
+
+  function personResult(o, p) {
+    var c = personCalc(p), r = curRate(o), h = '';
+    if (!c.items.length) {
+      return '<div class="sf" style="padding-top:10px">Füge den Text ein, den dir die Person geschickt hat. Codes (RT10), Namen (Reta 10mg), Mengen (2x, 3 Kits, 5 mal) werden automatisch erkannt.</div>';
+    }
+    h += '<div class="sec"><div class="sh">Erkannt<span class="r">' + c.count + ' von ' + c.items.filter(function (i) { return i.status !== 'text' && i.status !== 'ignored'; }).length + '</span></div><div class="card">';
+    c.items.forEach(function (it) { h += itemRow(it); });
+    h += '</div><div class="sf">Tippe auf eine Zeile, um das Produkt, die Menge oder die Einheit zu ändern.</div></div>';
+
+    // Rechnung
+    if (c.priced.lines.length) {
+      h += '<div class="sec"><div class="sh">Rechnung</div><div class="card"><div class="formula">';
+      c.priced.lines.forEach(function (l) { h += esc(l.formula) + '\n'; });
+      h = h.replace(/\n$/, '');
+      h += '</div>';
+      h += '<div class="sumline big"><span class="k">Summe</span><span class="v">' + usd(c.priced.total) + '</span></div>';
+      h += '<div class="sumline"><span class="k">in Euro' + (r ? ' (1 $ = ' + rateFmt(r) + ' €)' : '') + '</span><span class="v">' + (r ? eurFmt(c.priced.total * r) : '–') + '</span></div>';
+      h += '</div>';
+      if (c.priced.missing.length) h += '<div class="sf orange">Ohne Preis in der Liste: ' + esc(c.priced.missing.join(', ')) + '</div>';
+      h += '<div class="btnrow"><button class="btn" data-act="copyPerson">' + ICON_COPY + 'Kopieren</button><button class="btn" data-act="sharePerson">' + ICON_SHARE + 'Teilen</button></div></div>';
+    }
+    return h;
+  }
+
+  function itemRow(it) {
+    var key = esc(L.lineKey(it.line));
+    var orig = '<div class="orig">„' + esc(it.line) + '“' + (it.manual ? ' · manuell' : '') + '</div>';
+    if (it.status === 'text') {
+      return '<div class="it textline tap" data-act="editItem" data-key="' + key + '"><div class="orig">' + esc(it.line) + ' — wird ignoriert</div></div>';
+    }
+    if (it.status === 'ignored') {
+      return '<div class="it ign tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code g">—</span><div class="nm">' + esc(it.line) + '</div><div class="q">ignoriert</div></div></div>';
+    }
+    if (it.status === 'ok') {
+      var p = L.byCode(it.code);
+      var h = '<div class="it tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code">' + esc(p.c) + '</span>' +
+        '<div class="nm">' + esc(p.n) + ' <small>' + esc(p.d ? p.d + ' · ' : '') + esc(p.k || '') + '</small></div>' +
+        '<div class="q">' + esc(L.fmtQ(it.qty) + ' ' + L.unitLabel(it.unit, it.qty)) + '</div></div>' + orig;
+      if (it.alts && it.alts.length && !it.manual) {
+        h += '<div class="chips"><span class="flabel" style="margin:0;align-self:center">Oder:</span>';
+        it.alts.forEach(function (c) {
+          var ap = L.byCode(c);
+          if (ap) h += '<button class="chip" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(c) + '">' + esc(c) + ' · ' + esc(shortName(ap)) + '</button>';
+        });
+        h += '</div>';
+      }
+      return h + '</div>';
+    }
+    if (it.status === 'needdose' || it.status === 'nodose') {
+      var first = L.byCode(it.alts[0]);
+      var h2 = '<div class="it tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code q">?</span><div class="nm">' +
+        esc(first ? first.n : it.line) + ' <small class="orange">' + (it.status === 'nodose' ? 'Dosis nicht in der Liste' : 'Welche Dosis?') + '</small></div>' +
+        '<div class="q">' + esc(L.fmtQ(it.qty)) + '×</div></div>' + orig + '<div class="chips">';
+      it.alts.forEach(function (c) {
+        var ap = L.byCode(c);
+        if (ap) h2 += '<button class="chip warn" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(c) + '">' + esc(ap.d || c) + '</button>';
+      });
+      return h2 + '</div></div>';
+    }
+    return '<div class="it tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code x">!</span><div class="nm red">Nicht erkannt</div><div class="q blue" style="font-weight:500">Zuordnen</div></div>' + orig + '</div>';
+  }
+  function shortName(p) {
+    var n = p.n.replace(/\s*\(.*?\)\s*/g, ' ').trim();
+    if (n.length > 22) n = n.slice(0, 21) + '…';
+    return n + (p.d ? ' ' + p.d : '') + (p.s === 'cart' ? '' : '');
+  }
+
+  /* Preisliste */
+  function vPrices() {
+    var h = navBar('', 'Preisliste', '');
+    h += '<div class="lt">Preisliste</div><div class="lsub">WWB China · Stand 11-23 · ' + L.PRODUCTS.length + ' Produkte</div>';
+    h += '<div class="search">' + ICON_SEARCH + '<input id="pq" data-inp="priceQ" placeholder="Suchen: Reta, RT10, BPC …" value="' + esc(state.priceQ) + '" autocomplete="off" spellcheck="false"></div>';
+    var secs = [['all', 'Alle'], ['pep', 'Peptide'], ['oral', 'Orals'], ['oil', 'Öle'], ['cart', 'Cartridges'], ['raw', 'Raws']];
+    h += '<div class="seg">' + secs.map(function (s) { return '<button class="' + (state.priceSec === s[0] ? 'on' : '') + '" data-act="priceSec" data-sec="' + s[0] + '">' + s[1] + '</button>'; }).join('') + '</div>';
+    h += '<div id="plist">' + priceList() + '</div>';
+    return h;
+  }
+  function priceHead(p) {
+    if (p.s === 'pep') return ['Kit', 'ab 10 Kits'];
+    if (p.s === 'oral') return ['Bottle', 'ab 10'];
+    if (p.s === 'oil') return ['Vial', 'Kit'];
+    if (p.s === 'cart') return ['Kit', ''];
+    return ['100 g', '500 g', '1 kg'];
+  }
+  function priceList() {
+    var list = L.search(state.priceQ, state.priceSec);
+    if (!list.length) return '<div class="empty" style="padding-top:40px"><b>Nichts gefunden</b>Versuche es mit dem Code oder einem Teil des Namens.</div>';
+    var h = '', cur = null, max = 400;
+    var bySec = !state.priceQ;
+    list.slice(0, max).forEach(function (p) {
+      if (bySec && p.s !== cur) {
+        if (cur !== null) h += '</div></div>';
+        cur = p.s;
+        h += '<div class="sec" style="margin-top:18px"><div class="sh">' + L.SEC_LABEL[p.s] + '</div><div class="card">';
+      } else if (!bySec && cur === null) { cur = 'x'; h += '<div class="sec" style="margin-top:18px"><div class="card">'; }
+      h += priceRow(p);
+    });
+    if (cur !== null) h += '</div></div>';
+    h += '<div class="spacer"></div>';
+    return h;
+  }
+  function priceRow(p) {
+    var right;
+    if (p.s === 'raw') right = '<div class="t">' + (p.p[0] != null ? usd(p.p[0]) : '–') + '</div><div class="s">100 g</div>';
+    else if (p.s === 'oil') right = '<div class="t">' + (p.p[1] != null ? usd(p.p[1]) : '–') + '</div><div class="s">Kit' + (p.p[0] != null ? ' · Vial ' + usd(p.p[0]) : '') + '</div>';
+    else if (p.s === 'cart') right = '<div class="t">' + usd(p.p[0]) + '</div><div class="s">Kit</div>';
+    else right = '<div class="t">' + (p.p[0] != null ? usd(p.p[0]) : '–') + '</div><div class="s">' + (p.p[1] != null && p.p[1] !== p.p[0] ? '10+: ' + usd(p.p[1]) : (p.s === 'oral' ? 'Bottle' : 'Kit')) + '</div>';
+    return '<div class="row tap" data-act="priceDetail" data-code="' + esc(p.c) + '"><span class="code">' + esc(p.c) + '</span>' +
+      '<div class="main"><div class="t" style="font-size:16px">' + esc(p.n) + '</div><div class="s">' + esc([p.d, p.k].filter(Boolean).join(' · ') || L.SEC_LABEL[p.s]) + '</div></div>' +
+      '<div class="right">' + right + '</div></div>';
+  }
+
+  /* Einstellungen */
+  function vSettings() {
+    var h = navBar('', 'Einstellungen', '');
+    h += '<div class="lt">Einstellungen</div>';
+    h += '<div class="sec" style="margin-top:18px"><div class="sh">Wechselkurs Dollar → Euro</div>' + rateCard().replace('class="rate tap"', 'class="rate tap" style="margin-top:0"') + '</div>';
+    h += '<div class="sec"><div class="card"><div class="row"><div class="main"><div class="t">Eigener Kurs</div><div class="s">Leer lassen = Live-Kurs</div></div>' +
+      '<input class="inp" data-inp="manualRate" inputmode="decimal" placeholder="z. B. 0,92" value="' + (db.settings.manual ? esc(String(db.settings.manual).replace('.', ',')) : '') + '" style="text-align:right;width:110px;flex:none"></div></div>' +
+      '<div class="sf">Der Live-Kurs ist der offizielle Tageskurs der Europäischen Zentralbank. Er wird beim Öffnen der App und alle 10 Minuten neu geladen. Ohne Internet gilt der zuletzt geladene Kurs.</div></div>';
+    h += '<div class="sec"><div class="sh">Daten</div><div class="card">' +
+      '<div class="row tap" data-act="exportData"><div class="main"><div class="t blue">Backup teilen</div><div class="s">Alle Bestellungen als Text sichern</div></div></div>' +
+      '<div class="row tap" data-act="importData"><div class="main"><div class="t blue">Backup wiederherstellen</div><div class="s">Gesicherten Text einfügen</div></div></div>' +
+      '</div></div>';
+    h += '<div class="sec"><div class="sh">App-Update</div><div class="card">' +
+      '<div class="row"><div class="main"><div class="t">Version</div></div><div class="right subc">' + esc(appVersion()) + '</div></div>' +
+      (upd.available ? '<div class="row tap" data-act="showUpdate"><div class="main"><div class="t blue">Update installieren</div><div class="s">Build ' + upd.latest + ' ist verfügbar</div></div><span class="pill ok">Neu</span></div>' : '') +
+      '<div class="row tap" data-act="checkUpdate"><div class="main"><div class="t blue">Nach Updates suchen</div><div class="s" id="updState">' + esc(upd.state || 'Prüft automatisch beim Start der App') + '</div></div>' +
+      '<span class="blue' + (upd.checking ? ' spin' : '') + '" id="updIcon" style="display:flex">' + ICON_REFRESH + '</span></div>' +
+      '</div></div>';
+    h += '<div class="sec"><div class="sh">Info</div><div class="card">' +
+      '<div class="row"><div class="main"><div class="t">Preisliste</div></div><div class="right subc">WWB China 11-23</div></div>' +
+      '<div class="row"><div class="main"><div class="t">Bestellungen</div></div><div class="right subc">' + db.orders.length + '</div></div>' +
+      '</div></div>';
+    h += '<div class="spacer"></div>';
+    return h;
+  }
+
+  /* ---------- Texte zum Kopieren ---------- */
+  function orderText(o) {
+    var c = orderCalc(o);
+    var t = 'Order ' + dShort(o.date) + '\n\n';
+    c.agg.lines.forEach(function (l) {
+      var u = l.unit === 'g' ? 'g' : L.unitLabelEn(l.unit, l.qty);
+      t += l.p.c + ' – ' + l.p.n + (l.p.d ? ' ' + l.p.d : '') + ' – ' + L.fmtQ(l.qty) + ' ' + u + (l.total != null ? ' = ' + usd(l.total) : '') + '\n';
+    });
+    t += '\nTotal: ' + usd(c.agg.total);
+    return t;
+  }
+  function personText(o, p) {
+    var c = personCalc(p), r = curRate(o);
+    var t = 'Bestellung vom ' + dShort(o.date) + ' – ' + p.name + '\n\n';
+    c.priced.lines.forEach(function (l) { t += l.formula + '  (' + l.p.n + (l.p.d ? ' ' + l.p.d : '') + ')\n'; });
+    t += '\nSumme: ' + usd(c.priced.total) + (r ? ' ≈ ' + eurFmt(c.priced.total * r) : '');
+    if (r) t += '\nKurs: 1 $ = ' + rateFmt(r) + ' €';
+    var tr = p.tracking || o.tracking;
+    if (tr) t += '\nSendung: ' + L.dhlUrl(tr);
+    return t;
+  }
+
+  /* ---------- Sheets ---------- */
+  var sheetOpen = false, sheetCtx = null;
+  function openSheet(title, body, okLabel, onOk, onMount) {
+    var el = document.getElementById('sheet');
+    el.innerHTML = '<div class="sheet-bd" data-act="closeSheet"></div><div class="sheet"><div class="grab"></div>' +
+      '<div class="shead"><button data-act="closeSheet">Abbrechen</button><div class="tt">' + esc(title) + '</div>' +
+      (okLabel ? '<button class="r" data-act="sheetOk">' + esc(okLabel) + '</button>' : '<span style="min-width:84px"></span>') + '</div>' +
+      '<div class="sbody">' + body + '</div></div>';
+    el.classList.add('open');
+    sheetOpen = true;
+    sheetCtx = { onOk: onOk };
+    requestAnimationFrame(function () { requestAnimationFrame(function () { el.classList.add('show'); if (onMount) onMount(el); }); });
+  }
+  function closeSheet() {
+    var el = document.getElementById('sheet');
+    el.classList.remove('show');
+    sheetOpen = false; sheetCtx = null;
+    if (document.activeElement) document.activeElement.blur();
+    setTimeout(function () { if (!sheetOpen) { el.classList.remove('open'); el.innerHTML = ''; } }, 300);
+  }
+  function confirmSheet(title, text, label, fn) {
+    openSheet(title, '<div class="sf" style="padding:6px 24px 4px;font-size:15px;text-align:center">' + esc(text) + '</div>' +
+      '<div class="btnrow" style="margin-top:16px"><button class="btn danger" data-act="sheetOk">' + esc(label) + '</button></div>', null, fn);
+  }
+
+  function orderSheet(o) {
+    var isNew = !o;
+    var body = '<div class="sec" style="margin-top:10px"><div class="card">' +
+      '<div class="row"><div class="main"><div class="t">Datum</div></div><input type="date" class="inp" id="f_date" value="' + esc(o ? o.date : todayIso()) + '" style="width:auto;text-align:right;flex:none;color:var(--blue)"></div>' +
+      '<div class="row"><input class="inp" id="f_title" placeholder="Titel (optional), z. B. China Dezember" value="' + esc(o ? o.title || '' : '') + '"></div>' +
+      '</div></div>';
+    openSheet(isNew ? 'Neue Bestellung' : 'Bestellung', body, isNew ? 'Anlegen' : 'Fertig', function (el) {
+      var d = el.querySelector('#f_date').value || todayIso();
+      var ti = el.querySelector('#f_title').value.trim();
+      if (isNew) {
+        var no = { id: uid(), date: d, title: ti, tracking: '', fixRate: null, persons: [], created: Date.now() };
+        db.orders.push(no); save(); closeSheet();
+        push({ v: 'order', id: no.id });
+      } else { o.date = d; o.title = ti; save(); closeSheet(); render(true); }
+    });
+  }
+
+  function nameSheet(title, value, okLabel, fn) {
+    openSheet(title, '<div class="sec" style="margin-top:10px"><div class="card"><div class="row"><input class="inp" id="f_name" placeholder="Name" value="' + esc(value || '') + '" autocomplete="off"></div></div></div>',
+      okLabel, function (el) {
+        var v = el.querySelector('#f_name').value.trim();
+        if (!v) { toast('Bitte einen Namen eingeben'); return; }
+        fn(v);
+      }, function (el) { var i = el.querySelector('#f_name'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); });
+  }
+
+  /* Position bearbeiten */
+  function itemSheet(o, p, key) {
+    var items = L.parseText(p.text || '', p.ov);
+    var it = null;
+    for (var i = 0; i < items.length; i++) if (L.lineKey(items[i].line) === key) { it = items[i]; break; }
+    if (!it) return;
+    var sel = { code: it.status === 'ok' ? it.code : (it.alts && it.alts[0]) || null, qty: it.qty || 1, unit: it.unit };
+    var guess = it.line.replace(/\d+\s*(x|mal|kits?|stk)\b/gi, '').replace(/\b(x|mal)\s*\d+/gi, '').trim();
+    function selProduct() { return L.byCode(sel.code); }
+    function body() {
+      var sp = selProduct();
+      var h = '<div class="sf" style="padding:2px 24px 0;text-align:center">„' + esc(it.line) + '“</div>';
+      h += '<div class="sec" style="margin-top:14px"><div class="sh">Produkt</div><div class="card">';
+      if (sp) h += '<div class="row"><span class="code">' + esc(sp.c) + '</span><div class="main"><div class="t" style="font-size:16px">' + esc(sp.n) + '</div><div class="s">' + esc([sp.d, sp.k, L.SEC_LABEL[sp.s]].filter(Boolean).join(' · ')) + '</div></div></div>';
+      else h += '<div class="row"><div class="main"><div class="t subc">Noch kein Produkt gewählt</div></div></div>';
+      h += '</div></div>';
+      if (sp) {
+        var isRaw = sp.s === 'raw';
+        h += '<div class="sec"><div class="sh">Menge</div><div class="card"><div class="row"><div class="main"><div class="t">' + (isRaw ? 'Gramm' : L.unitLabel(sel.unit, 2)) + '</div></div>' +
+          '<div class="stepper"><button data-act="qty" data-d="' + (isRaw ? -100 : -1) + '">−</button><input id="f_qty" inputmode="decimal" value="' + esc(L.fmtQ(sel.qty)) + '"><button data-act="qty" data-d="' + (isRaw ? 100 : 1) + '">+</button></div></div>';
+        if (sp.s === 'oil') {
+          h += '<div class="row"><div class="segc" style="flex:1"><button data-act="unit" data-u="kit" class="' + (sel.unit === 'kit' ? 'on' : '') + '"' + (sp.p[1] == null ? ' disabled style="opacity:.35"' : '') + '>Kit ' + (sp.p[1] != null ? usd(sp.p[1]) : '') + '</button>' +
+            '<button data-act="unit" data-u="vial" class="' + (sel.unit === 'vial' ? 'on' : '') + '"' + (sp.p[0] == null ? ' disabled style="opacity:.35"' : '') + '>Vial ' + (sp.p[0] != null ? usd(sp.p[0]) : '') + '</button></div></div>';
+        }
+        h += '</div></div>';
+      }
+      h += '<div class="sec"><div class="sh">Anderes Produkt suchen</div></div>';
+      h += '<div class="search" style="margin-top:0">' + ICON_SEARCH + '<input id="f_q" placeholder="Name oder Code" value="' + esc(guess) + '" autocomplete="off" spellcheck="false"></div>';
+      h += '<div id="f_res"></div>';
+      h += '<div class="btnrow" style="margin-top:22px"><button class="btn danger" data-act="ignoreItem">Zeile ignorieren</button>' +
+        (it.manual ? '<button class="btn" data-act="resetItem">Automatisch</button>' : '') + '</div>';
+      return h;
+    }
+    function results(el) {
+      var q = el.querySelector('#f_q').value;
+      var list = L.search(q, 'all').slice(0, 25);
+      var h = '<div class="card" style="margin-top:10px">';
+      if (!list.length) h += '<div class="row"><div class="main"><div class="t subc">Nichts gefunden</div></div></div>';
+      list.forEach(function (x) {
+        h += '<div class="row tap' + (x.c === sel.code ? ' sel' : '') + '" data-act="selProd" data-code="' + esc(x.c) + '"><span class="code">' + esc(x.c) + '</span>' +
+          '<div class="main"><div class="t" style="font-size:16px">' + esc(x.n) + '</div><div class="s">' + esc([x.d, L.SEC_LABEL[x.s]].filter(Boolean).join(' · ')) + '</div></div>' +
+          '<div class="right subc" style="font-size:15px">' + esc(x.s === 'oil' ? (x.p[1] != null ? usd(x.p[1]) : usd(x.p[0])) : (x.p[0] != null ? usd(x.p[0]) : '–')) + '</div></div>';
+      });
+      el.querySelector('#f_res').innerHTML = h + '</div>';
+    }
+    function readQty(el) {
+      var q = el.querySelector('#f_qty');
+      if (q) { var v = parseFloat(String(q.value).replace(/\./g, '').replace(',', '.')); if (v > 0) sel.qty = v; }
+    }
+    function remount(el) {
+      var qv = el.querySelector('#f_q') ? el.querySelector('#f_q').value : guess;
+      el.querySelector('.sbody').innerHTML = body();
+      el.querySelector('#f_q').value = qv;
+      results(el);
+      el.querySelector('#f_q').addEventListener('input', function () { results(el); });
+    }
+    openSheet('Position', body(), 'Fertig', function (el) {
+      readQty(el);
+      if (!sel.code) { toast('Bitte ein Produkt wählen'); return; }
+      var sp = selProduct();
+      p.ov[key] = { c: sel.code, q: sel.qty, u: sp.s === 'raw' ? 'g' : (sel.unit || L.defaultUnit(sp)) };
+      save(); closeSheet(); refreshPerson();
+    }, function (el) {
+      results(el);
+      el.querySelector('#f_q').addEventListener('input', function () { results(el); });
+    });
+    sheetCtx.item = {
+      sel: function (code) {
+        var el = document.getElementById('sheet');
+        readQty(el);
+        var np = L.byCode(code), old = selProduct();
+        if (np && np.s === 'raw' && (!old || old.s !== 'raw')) sel.qty = it.grams || 100;
+        if (np && np.s !== 'raw' && old && old.s === 'raw') sel.qty = 1;
+        sel.code = code; sel.unit = L.defaultUnit(np, sel.unit === 'vial' ? 'vial' : null);
+        remount(el);
+      },
+      qty: function (d) {
+        var el = document.getElementById('sheet'); readQty(el);
+        sel.qty = Math.max(selProduct() && selProduct().s === 'raw' ? 1 : 1, L.round2(sel.qty + d));
+        el.querySelector('#f_qty').value = L.fmtQ(sel.qty);
+      },
+      unit: function (u) { var el = document.getElementById('sheet'); readQty(el); sel.unit = u; remount(el); },
+      ignore: function () { p.ov[key] = { ignore: true }; save(); closeSheet(); refreshPerson(); },
+      reset: function () { delete p.ov[key]; save(); closeSheet(); refreshPerson(); }
+    };
+  }
+
+  function priceSheet(p) {
+    var r = curRate();
+    var hd = priceHead(p), boxes = '';
+    var vals = p.s === 'raw' ? p.p : p.p;
+    hd.forEach(function (lab, i) {
+      if (!lab) return;
+      var v = vals[i];
+      boxes += '<div><div class="l">' + esc(lab) + '</div><div class="v">' + (v != null ? usd(v) : '–') + '</div><div class="e">' + (v != null && r ? eurFmt(v * r) : '&nbsp;') + '</div></div>';
+    });
+    var body = '<div style="text-align:center;padding:4px 20px 14px"><span class="code" style="height:28px;font-size:15px">' + esc(p.c) + '</span>' +
+      '<div style="font-size:22px;font-weight:700;margin-top:10px;letter-spacing:-.3px">' + esc(p.n) + '</div>' +
+      '<div class="subc" style="margin-top:4px">' + esc([p.d, p.k, L.SEC_LABEL[p.s]].filter(Boolean).join(' · ')) + '</div></div>' +
+      '<div class="pricebox">' + boxes + '</div>' +
+      '<div class="btnrow" style="margin-top:16px"><button class="btn" data-act="copyCode" data-code="' + esc(p.c) + '">' + ICON_COPY + 'Code kopieren</button></div>';
+    openSheet(p.c, body, null, null);
+  }
+
+  function importSheet() {
+    openSheet('Backup wiederherstellen', '<div class="sec" style="margin-top:10px"><div class="card"><textarea class="ta" id="f_imp" placeholder="Backup-Text hier einfügen" spellcheck="false"></textarea></div>' +
+      '<div class="sf">Achtung: Die aktuellen Bestellungen werden durch das Backup ersetzt.</div></div>', 'Laden', function (el) {
+        try {
+          var d = JSON.parse(el.querySelector('#f_imp').value.trim());
+          if (!d || !Array.isArray(d.orders)) throw 0;
+          d.settings = d.settings || { manual: null };
+          d.orders.forEach(function (o) { o.persons = o.persons || []; o.persons.forEach(function (p) { p.ov = p.ov || {}; }); });
+          db = d; if (d.rate) rate = d.rate; save(); closeSheet(); toast('Backup geladen'); render();
+        } catch (e) { toast('Ungültiger Backup-Text'); }
+      });
+  }
+
+  /* ---------- Aktionen ---------- */
+  function ctxOrder() { var t = top(); return findOrder(t.v === 'person' ? t.oid : t.id); }
+  function ctxPerson() { var t = top(); return t.v === 'person' ? findPerson(findOrder(t.oid), t.pid) : null; }
+  function refreshPerson() {
+    var t = top();
+    if (t.v !== 'person' || state.tab !== 'orders') { render(true); return; }
+    var o = findOrder(t.oid), p = findPerson(o, t.pid), box = document.getElementById('pres');
+    if (box && p) box.innerHTML = personResult(o, p); else render(true);
+  }
+
+  var actions = {
+    tab: function (el) { if (state.tab === el.dataset.tab && el.dataset.tab === 'orders' && state.stack.length > 1) { state.stack = [{ v: 'orders' }]; state.anim = 'pop'; render(); return; } setTab(el.dataset.tab); },
+    back: function () { pop(); },
+    refreshRate: function () { if (db.settings.manual) { setTab('settings'); return; } fetchRate(); },
+    newOrder: function () { orderSheet(null); },
+    editOrder: function () { orderSheet(ctxOrder()); },
+    openOrder: function (el) { push({ v: 'order', id: el.dataset.id }); },
+    openPerson: function (el) { push({ v: 'person', oid: top().id, pid: el.dataset.id }); },
+    addPerson: function () {
+      var o = ctxOrder();
+      nameSheet('Person hinzufügen', '', 'Hinzufügen', function (n) {
+        var p = { id: uid(), name: n, text: '', ov: {}, paid: false, tracking: '' };
+        o.persons.push(p); save(); closeSheet();
+        push({ v: 'person', oid: o.id, pid: p.id });
+        setTimeout(function () { var ta = document.getElementById('ptext'); if (ta) ta.focus(); }, 350);
+      });
+    },
+    renamePerson: function () {
+      var p = ctxPerson(); if (!p) return;
+      nameSheet('Name ändern', p.name, 'Fertig', function (n) { p.name = n; save(); closeSheet(); render(true); });
+    },
+    toggleFix: function () {
+      var o = ctxOrder();
+      if (o.fixRate) o.fixRate = null;
+      else { var r = db.settings.manual || (rate && rate.v); if (!r) { toast('Noch kein Kurs geladen'); return; } o.fixRate = r; }
+      save(); render(true);
+    },
+    togglePaid: function (el) { var p = ctxPerson(); p.paid = !p.paid; save(); el.classList.toggle('on', p.paid); },
+    deleteOrder: function () {
+      var o = ctxOrder();
+      confirmSheet('Bestellung löschen?', 'Die Bestellung vom ' + dShort(o.date) + ' mit ' + o.persons.length + ' Personen wird endgültig gelöscht.', 'Löschen', function () {
+        db.orders = db.orders.filter(function (x) { return x !== o; }); save(); closeSheet(); state.stack = [{ v: 'orders' }]; state.anim = 'pop'; render();
+      });
+    },
+    deletePerson: function () {
+      var o = ctxOrder(), p = ctxPerson();
+      confirmSheet(p.name + ' entfernen?', 'Die Person und ihr Bestelltext werden aus dieser Bestellung entfernt.', 'Entfernen', function () {
+        o.persons = o.persons.filter(function (x) { return x !== p; }); save(); closeSheet(); state.stack.pop(); state.anim = 'pop'; render();
+      });
+    },
+    copyOrder: function () { copy(orderText(ctxOrder())); },
+    shareOrder: function () { share(orderText(ctxOrder())); },
+    copyPerson: function () { copy(personText(ctxOrder(), ctxPerson())); },
+    sharePerson: function () { share(personText(ctxOrder(), ctxPerson())); },
+    pasteText: function () {
+      var p = ctxPerson(); if (!p) return;
+      var clip = A && A.paste ? A.paste() : '';
+      var apply = function (txt) {
+        if (!txt) { toast('Zwischenablage ist leer'); return; }
+        p.text = p.text ? p.text.replace(/\s+$/, '') + '\n' + txt : txt; save();
+        var ta = document.getElementById('ptext'); if (ta) { ta.value = p.text; autosize(ta); }
+        refreshPerson();
+      };
+      if (A) apply(clip);
+      else if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(apply).catch(function () { toast('Einfügen nicht möglich'); });
+    },
+    pasteTracking: function (el) {
+      var clip = A && A.paste ? A.paste() : '';
+      if (!clip) { toast('Zwischenablage ist leer'); return; }
+      var target = el.dataset.scope === 'person' ? ctxPerson() : ctxOrder();
+      target.tracking = clip.trim(); save(); render(true);
+    },
+    openDhl: function (el) {
+      var target = el.dataset.scope === 'person' ? ctxPerson() : ctxOrder();
+      var u = L.dhlUrl(target && target.tracking); if (u) openUrl(u);
+    },
+    editItem: function (el) { itemSheet(ctxOrder(), ctxPerson(), el.dataset.key); },
+    pickAlt: function (el, e) {
+      e.stopPropagation();
+      var p = ctxPerson(), key = el.dataset.key;
+      var items = L.parseText(p.text || '', p.ov), it = null;
+      for (var i = 0; i < items.length; i++) if (L.lineKey(items[i].line) === key) { it = items[i]; break; }
+      var np = L.byCode(el.dataset.code);
+      var q = it ? it.qty : 1;
+      if (np.s === 'raw') q = (it && it.grams) || 100;
+      p.ov[key] = { c: np.c, q: q, u: L.defaultUnit(np, it && it.unit === 'vial' ? 'vial' : null) };
+      save(); refreshPerson();
+    },
+    selProd: function (el) { if (sheetCtx && sheetCtx.item) sheetCtx.item.sel(el.dataset.code); },
+    qty: function (el) { if (sheetCtx && sheetCtx.item) sheetCtx.item.qty(parseFloat(el.dataset.d)); },
+    unit: function (el) { if (sheetCtx && sheetCtx.item) sheetCtx.item.unit(el.dataset.u); },
+    ignoreItem: function () { if (sheetCtx && sheetCtx.item) sheetCtx.item.ignore(); },
+    resetItem: function () { if (sheetCtx && sheetCtx.item) sheetCtx.item.reset(); },
+    closeSheet: function () { closeSheet(); },
+    sheetOk: function () { if (sheetCtx && sheetCtx.onOk) sheetCtx.onOk(document.getElementById('sheet')); },
+    priceSec: function (el) { state.priceSec = el.dataset.sec; render(true); },
+    priceDetail: function (el) { priceSheet(L.byCode(el.dataset.code)); },
+    copyCode: function (el) { copy(el.dataset.code); },
+    exportData: function () { share(JSON.stringify(db)); },
+    importData: function () { importSheet(); }
+  };
+
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest('[data-act]');
+    if (!t || t.disabled) return;
+    var fn = actions[t.dataset.act];
+    if (fn) fn(t, e);
+  });
+
+  var inpT = null;
+  document.addEventListener('input', function (e) {
+    var el = e.target, k = el.dataset ? el.dataset.inp : null;
+    if (!k) return;
+    if (k === 'ptext') {
+      var p = ctxPerson(); if (!p) return;
+      p.text = el.value; autosize(el); save(true);
+      clearTimeout(inpT); inpT = setTimeout(refreshPerson, 250);
+    } else if (k === 'tracking') {
+      var target = el.dataset.scope === 'person' ? ctxPerson() : ctxOrder();
+      if (!target) return;
+      target.tracking = el.value; save(true);
+      var btn = document.querySelector('[data-act="openDhl"][data-scope="' + el.dataset.scope + '"]');
+      if (btn) btn.disabled = !el.value.trim();
+      var pb = document.querySelector('[data-act="pasteTracking"][data-scope="' + el.dataset.scope + '"]');
+      if (pb) pb.style.display = el.value.trim() ? 'none' : '';
+      if (pb && !el.value.trim()) { pb.textContent = 'Einfügen'; pb.style.cssText = 'font-size:15px;font-weight:600;flex:none'; }
+    } else if (k === 'priceQ') {
+      state.priceQ = el.value;
+      clearTimeout(inpT); inpT = setTimeout(function () { document.getElementById('plist').innerHTML = priceList(); }, 120);
+    } else if (k === 'manualRate') {
+      var v = parseFloat(el.value.replace(',', '.'));
+      db.settings.manual = v > 0 ? v : null; save(true);
+      var age = document.querySelector('[data-rate-age]');
+      var vv = document.querySelector('.rate .v');
+      if (vv) vv.textContent = '1 $ = ' + rateFmt(curRate()) + ' €';
+      if (age) age.textContent = db.settings.manual ? 'Eigener Kurs (in Einstellungen)' : rateAge();
+      var dot = document.querySelector('.rate .dot'); if (dot) dot.classList.toggle('off', !!db.settings.manual || !rate);
+    }
+  });
+
+  function autosize(ta) { ta.style.height = 'auto'; ta.style.height = Math.max(120, ta.scrollHeight + 2) + 'px'; }
+  function afterRender() {
+    var ta = document.getElementById('ptext'); if (ta) autosize(ta);
+  }
+  function onScroll() {
+    var n = document.getElementById('nav');
+    if (n) n.classList.toggle('scrolled', window.scrollY > 30);
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+
+  /* ---------- In-App-Update ---------- */
+  var upd = { available: false, latest: 0, url: '', notes: '', checking: false, state: '', busy: false, shownAuto: false };
+  function appVersion() {
+    var b = A && A.buildNumber ? A.buildNumber() : 0;
+    return VERSION + (b ? '.' + b + ' (Build ' + b + ')' : '');
+  }
+  function checkUpdate(manual) {
+    if (!A || !A.checkUpdate) { if (manual) toast('Updates nur in der App verfügbar'); return; }
+    upd.checking = true; setUpdState('Suche nach Updates …');
+    A.checkUpdate(!!manual);
+  }
+  function setUpdState(t) {
+    upd.state = t;
+    var s = document.getElementById('updState'); if (s) s.textContent = t;
+    var i = document.getElementById('updIcon'); if (i) i.classList.toggle('spin', upd.checking);
+  }
+  window.onUpdateInfo = function (latest, url, notes, current, manual) {
+    upd.checking = false;
+    if (latest < 0) { setUpdState('Prüfung fehlgeschlagen – kein Internet?'); if (manual) toast('Update-Prüfung fehlgeschlagen'); return; }
+    if (latest > current && url) {
+      upd.available = true; upd.latest = latest; upd.url = url; upd.notes = notes || '';
+      setUpdState('Build ' + latest + ' verfügbar');
+      if (state.tab === 'settings' && !sheetOpen) render(true);
+      if (manual || !upd.shownAuto) { upd.shownAuto = true; if (!sheetOpen) updateSheet(); }
+    } else {
+      upd.available = false;
+      setUpdState('Du hast die neueste Version');
+      if (manual) toast('Du hast die neueste Version');
+    }
+  };
+  function updateSheet() {
+    var notes = upd.notes && upd.notes.trim() ? '<div class="sec" style="margin-top:18px"><div class="sh">Neu in dieser Version</div><div class="card"><div style="padding:13px 16px;font-size:15px;line-height:1.5;white-space:pre-wrap;word-break:break-word">' + esc(upd.notes.trim()) + '</div></div></div>' : '';
+    var cur = A && A.buildNumber ? A.buildNumber() : 0;
+    var body = '<div style="text-align:center;padding:8px 24px 0">' +
+      '<div style="width:72px;height:72px;border-radius:18px;margin:0 auto;background:linear-gradient(180deg,#3D9BFF,#0062E0);display:flex;align-items:center;justify-content:center;color:#fff">' +
+      '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19h14"/></svg></div>' +
+      '<div style="font-size:22px;font-weight:700;margin-top:14px;letter-spacing:-.3px">Neue Version verfügbar</div>' +
+      '<div class="subc" style="margin-top:4px">Build ' + upd.latest + (cur ? ' · installiert: Build ' + cur : '') + '</div></div>' + notes +
+      '<div id="updProg" style="display:none;margin:22px 16px 0"><div style="height:6px;border-radius:3px;background:var(--fill);overflow:hidden"><div id="updBar" style="height:100%;width:0;background:var(--blue);border-radius:3px;transition:width .2s"></div></div>' +
+      '<div class="sf" id="updMsg" style="text-align:center;padding:8px 0 0">Wird geladen …</div></div>' +
+      '<div class="btnrow" style="margin-top:20px"><button class="btn primary" id="updBtn" data-act="installUpdate">Jetzt installieren</button></div>' +
+      '<div class="sf" style="text-align:center;padding:10px 30px 0">Deine Bestellungen bleiben beim Update erhalten.</div>';
+    openSheet('Update', body, null, null);
+  }
+  function updMsg(t, pct) {
+    var pr = document.getElementById('updProg'); if (pr) pr.style.display = 'block';
+    var m = document.getElementById('updMsg'); if (m) m.textContent = t;
+    if (pct != null) { var b = document.getElementById('updBar'); if (b) b.style.width = pct + '%'; }
+  }
+  function updBtn(label, disabled) {
+    var b = document.getElementById('updBtn'); if (!b) return;
+    b.textContent = label; b.disabled = !!disabled;
+  }
+  window.onUpdateProgress = function (p) {
+    upd.busy = true; updBtn('Lädt … ' + p + ' %', true); updMsg(p >= 100 ? 'Download fertig' : 'Wird geladen … ' + p + ' %', p);
+  };
+  window.onUpdateInstalling = function () { updBtn('Wird installiert …', true); updMsg('Bitte im nächsten Fenster auf „Aktualisieren“ tippen', 100); };
+  window.onUpdateNeedsPermission = function () {
+    upd.busy = false; updBtn('Jetzt installieren', false);
+    updMsg('Erlaube „Unbekannte Apps installieren“ für Bestell-Kalkulator, komm zurück und tippe nochmal auf Installieren.', 0);
+  };
+  window.onUpdateError = function (msg) { upd.busy = false; updBtn('Erneut versuchen', false); updMsg(msg || 'Fehler', 0); toast(msg || 'Update fehlgeschlagen'); };
+  actions.checkUpdate = function () { checkUpdate(true); };
+  actions.showUpdate = function () { updateSheet(); };
+  actions.installUpdate = function () {
+    if (!upd.url || !A || !A.installUpdate) return;
+    upd.busy = true; updBtn('Lädt …', true); updMsg('Wird geladen …', 0);
+    A.installUpdate(upd.url);
+  };
+
+  /* ---------- Start ---------- */
+  render();
+  fetchRate();
+  setTimeout(function () { checkUpdate(false); }, 1500);
+  setInterval(function () { if (!document.hidden) fetchRate(); }, 10 * 60 * 1000);
+  setInterval(function () { var a = document.querySelector('[data-rate-age]'); if (a && !db.settings.manual) a.textContent = rateAge(); }, 30000);
+})();
