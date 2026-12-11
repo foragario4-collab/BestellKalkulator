@@ -144,10 +144,11 @@
   }
 
   /* ---------- Berechnung ---------- */
+  var OPEN = { unknown: 1, nodose: 1, needdose: 1, askform: 1, confirm: 1, choose: 1, askqty: 1 };
   function personCalc(p) {
     var items = L.parseText(p.text || '', p.ov);
     var priced = L.priceItems(items);
-    var issues = items.filter(function (i) { return i.status === 'unknown' || i.status === 'nodose' || i.status === 'needdose' || i.status === 'askform'; }).length;
+    var issues = items.filter(function (i) { return OPEN[i.status]; }).length;
     var count = items.filter(function (i) { return i.status === 'ok'; }).length;
     return { items: items, priced: priced, issues: issues, count: count };
   }
@@ -378,11 +379,35 @@
         h += '<div class="chips"><span class="flabel" style="margin:0;align-self:center">Oder:</span>';
         it.alts.forEach(function (c) {
           var ap = L.byCode(c);
-          if (ap) h += '<button class="chip" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(c) + '">' + esc(c) + ' · ' + esc(shortName(ap)) + '</button>';
+          if (ap) h += '<button class="chip" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(c) + '">' + esc(c) + ' · ' + esc(shortName(ap)) + (ap.s === 'cart' ? ' (Cartridge)' : '') + '</button>';
         });
         h += '</div>';
       }
       return h + '</div>';
+    }
+    if (it.status === 'askqty') {
+      var qp = L.byCode(it.code);
+      var opts = [1, 2, 3, 5, 10];
+      if (it.qty && opts.indexOf(it.qty) < 0 && it.qty <= 100) opts.push(it.qty);
+      var hq = '<div class="it tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code q">' + esc(qp.c) + '</span><div class="nm">' +
+        esc(qp.n.replace(/\s*Cartridge$/i, '')) + ' <small>' + esc(qp.d) + '</small></div><div class="q orange">?</div></div>' + orig +
+        '<div class="flabel" style="font-weight:600;font-size:13px;color:var(--orange)">Wie viele ' + esc(L.unitLabel(it.unit, 2)) + '? „' + esc(L.fmtQ(it.qty)) + '“ könnte auch ein Preis sein</div><div class="chips" style="margin-top:6px">';
+      opts.forEach(function (n) {
+        hq += '<button class="chip warn" data-act="pickQty" data-key="' + key + '" data-code="' + esc(qp.c) + '" data-q="' + n + '">' + n + ' ' + esc(L.unitLabel(it.unit, n)) + '</button>';
+      });
+      return hq + '</div></div>';
+    }
+    if (it.status === 'confirm' || it.status === 'choose' || (it.status === 'unknown' && it.alts && it.alts.length)) {
+      var label = it.status === 'confirm' ? 'Meinst du das?' : it.status === 'choose' ? 'Welches Produkt?' : 'Nicht sicher erkannt – meinst du eines davon?';
+      var hc = '<div class="it tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code q">?</span><div class="nm">' +
+        esc(it.line) + '</div><div class="q">' + esc(L.fmtQ(it.qty)) + '×</div></div>' +
+        '<div class="flabel" style="font-weight:600;font-size:13px;color:var(--orange)">' + label + '</div><div class="chips" style="margin-top:6px">';
+      it.alts.forEach(function (c) {
+        var ap = L.byCode(c);
+        if (ap) hc += '<button class="chip warn" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(c) + '">' + esc(c) + ' · ' + esc(shortName(ap)) + (ap.s === 'cart' ? ' (Cartridge)' : ap.s === 'oral' ? ' (Tabletten)' : ap.s === 'oil' ? ' (Öl)' : '') + '</button>';
+      });
+      hc += '<button class="chip" data-act="editItem" data-key="' + key + '">Andere suchen</button>';
+      return hc + '</div></div>';
     }
     if (it.status === 'askform') {
       var vp = L.byCode(it.alts[0]), cp = L.byCode(it.alts[1]);
@@ -408,7 +433,7 @@
     return '<div class="it tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code x">!</span><div class="nm red">Nicht erkannt</div><div class="q blue" style="font-weight:500">Zuordnen</div></div>' + orig + '</div>';
   }
   function shortName(p) {
-    var n = p.n.replace(/\s*\(.*?\)\s*/g, ' ').trim();
+    var n = p.n.replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s*Cartridge$/i, '').trim();
     if (n.length > 22) n = n.slice(0, 21) + '…';
     return n + (p.d ? ' ' + p.d : '') + (p.s === 'cart' ? '' : '');
   }
@@ -749,6 +774,12 @@
       var q = it ? it.qty : 1;
       if (np.s === 'raw') q = (it && it.grams) || 100;
       p.ov[key] = { c: np.c, q: q, u: L.defaultUnit(np, it && it.unit === 'vial' ? 'vial' : null) };
+      save(); refreshPerson();
+    },
+    pickQty: function (el, e) {
+      e.stopPropagation();
+      var p = ctxPerson(), np = L.byCode(el.dataset.code);
+      p.ov[el.dataset.key] = { c: np.c, q: parseFloat(el.dataset.q), u: L.defaultUnit(np) };
       save(); refreshPerson();
     },
     selProd: function (el) { if (sheetCtx && sheetCtx.item) sheetCtx.item.sel(el.dataset.code); },

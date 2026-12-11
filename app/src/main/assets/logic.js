@@ -203,7 +203,7 @@
     var s = ' ' + raw.toLowerCase() + ' ';
     s = s.replace(/[×✕✖]/g, 'x').replace(/(\d),(\d)/g, '$1.$2').replace(/µg|μg/g, 'mcg')
       .replace(/i\.\s?e\./g, 'iu').replace(/\$\s*\d+(\.\d+)?/g, ' ').replace(/\d+(\.\d+)?\s*(\$|usd|€|eur|euro)/g, ' ')
-      .replace(/\*\s*\d+\s*vials?/g, ' ')
+      .replace(/\*\s*\d+\s*vials?/g, ' ').replace(/(\s|^)(à|á|@|je|preis|price|=\s*\$?)\s*\d+(\.\d+)?(?=\s|$)/g, ' ')
       .replace(/x\s*\d+\s*(tablets?|tabletten|tabs?|capsules?|caps|kapseln)/g, ' ')
       .replace(/[（(）)\[\]:=!?"'„“]/g, ' ');
     s = collapse(s).replace(/5\s+amino/g, '5amino');
@@ -300,7 +300,7 @@
       res.qty = nums[0].v; res._q = 1; nums.shift();
     }
     if (nums.length && !res.dose && !codeP) { res.dose = { v: nums[0].v, u: '?' }; nums.shift(); }
-    if (nums.length && !res._q) { res.qty = nums[0].v; res._q = 1; nums.shift(); }
+    if (nums.length && !res._q) { res.qty = nums[0].v; res._q = 1; res._bare = true; nums.shift(); }
 
     var words = toks.filter(function (t) { return /[a-zäöü]/.test(t) && !QUERY_STOP[t] && (!/^\d/.test(t) || KEYSET[t] || startsWithKey(t)); });
     var wantsBlend = /blend|\+/.test(raw.toLowerCase()) || /\bglow\b|\bklow\b/.test(s);
@@ -327,10 +327,16 @@
       return res;
     };
 
+    // Unsichere Menge: Zahl ohne „x/mal/kit“ und größer als 10 -> nachfragen (könnte ein Preis sein)
+    var checkQty = function (r) {
+      if (r.status === 'ok' && r._bare && r.qty > 10 && r.unit !== 'g') { r.status = 'askqty'; r.alts = []; }
+      return r;
+    };
+
     if (codeP) {
       // Wurde zusätzlich eine andere Dosis genannt, als der Code hat? Code gewinnt.
       codeTyped = codeP;
-      return finish(codeP);
+      return checkQty(finish(codeP));
     }
 
     if (!words.length) { res.status = /\d/.test(raw) ? 'unknown' : 'text'; return res; }
@@ -352,10 +358,22 @@
       if (!hint && p.s === 'cart') sc -= 0.5;
       scored.push({ p: p, sc: sc, hits: hits });
     }
-    if (!scored.length) { res.status = /\d/.test(raw) ? 'unknown' : 'text'; return res; }
+    if (!scored.length) {
+      res.status = /\d/.test(raw) ? 'unknown' : 'text';
+      if (res.status === 'unknown') res.alts = fuzzySuggest(words, res.dose);
+      return res;
+    }
+    var exactFor = function (p) {
+      for (var wi2 = 0; wi2 < words.length; wi2++) if (wordScore(words[wi2], p.keys) >= 3) return true;
+      return false;
+    };
     scored.sort(function (a, b) { return b.sc - a.sc || a.p.so - b.p.so || (a.p.dv ? a.p.dv.v : 0) - (b.p.dv ? b.p.dv.v : 0); });
     var best = scored[0].sc;
-    if (best < 1.5) { res.status = /\d/.test(raw) ? 'unknown' : 'text'; return res; }
+    if (best < 1.5) {
+      res.status = /\d/.test(raw) ? 'unknown' : 'text';
+      if (res.status === 'unknown') { res.alts = suggest(scored); if (!res.alts.length) res.alts = fuzzySuggest(words, res.dose); }
+      return res;
+    }
     var pool = scored.filter(function (x) { return x.sc >= best - 0.6; }).map(function (x) { return x.p; });
     var wide = scored.filter(function (x) { return x.sc >= best - 3 && x.sc > 0.5; }).map(function (x) { return x.p; });
 
@@ -363,10 +381,28 @@
       var match = pool.filter(function (p) { return doseEq(p, res.dose); });
       if (!match.length) match = wide.filter(function (p) { return doseEq(p, res.dose); }).slice(0, 4);
       if (match.length) {
+        // Zwei verschiedene Produkte passen gleich gut -> fragen
+        var bases = {}, distinct = [];
+        match.forEach(function (p) {
+          var tw = formTwin(p), b = (p.s === 'cart' && tw) ? tw.base + '|pep' : p.base + '|' + p.s;
+          if (!bases[b]) { bases[b] = 1; distinct.push(p); }
+        });
+        var inPool = pool.filter(function (p) { return doseEq(p, res.dose); });
+        if (inPool.length && distinct.length > 1 && distinct.every(function (p) { return inPool.indexOf(p) >= 0 || formTwin(p); }) && inPool.length > 1 && !sameFamily(inPool)) {
+          res.status = 'choose'; res.code = null;
+          res.alts = distinct.filter(function (p) { return p.s !== 'cart' || !formTwin(p); }).slice(0, 4).map(function (p) { return p.c; });
+          return res;
+        }
         finish(match[0]);
         if (res.status === 'askform') return res;
+        if (!exactFor(match[0])) {
+          res.status = 'confirm';
+          res.alts = [match[0].c].concat(uniq(match.slice(1)).slice(0, 2).map(function (p) { return p.c; }));
+          res.code = null;
+          return res;
+        }
         res.alts = uniq(match.slice(1).concat(wide.filter(function (p) { return doseEq(p, res.dose) && p !== match[0]; }))).slice(0, 3).map(function (p) { return p.c; });
-        return res;
+        return checkQty(res);
       }
       res.status = 'nodose';
       res.alts = sameName(pool[0]).map(function (p) { return p.c; });
@@ -376,8 +412,13 @@
     if (group.length === 1 || pool[0].s === 'raw') {
       finish(pool[0]);
       if (res.status === 'askform') return res;
+      if (!exactFor(pool[0])) {
+        res.status = 'confirm'; res.code = null;
+        res.alts = [pool[0].c].concat(uniq(pool.slice(1)).slice(0, 2).map(function (p) { return p.c; }));
+        return res;
+      }
       res.alts = uniq(pool.slice(1)).slice(0, 4).map(function (p) { return p.c; });
-      return res;
+      return checkQty(res);
     }
     res.status = 'needdose';
     res.alts = group.map(function (p) { return p.c; });
@@ -395,6 +436,39 @@
       if (qb === base && q.dv && p.dv && Math.abs(q.dv.v - p.dv.v) < 1e-9 && q.dv.u === p.dv.u) return q;
     }
     return null;
+  }
+
+  function sameFamily(arr) {
+    // nur Vials/Cartridge desselben Wirkstoffs -> keine Produktfrage nötig
+    var b = null;
+    for (var i = 0; i < arr.length; i++) {
+      var p = arr[i], tw = formTwin(p);
+      var key = p.s === 'cart' && tw ? tw.base : p.base;
+      if (b === null) b = key; else if (b !== key) return false;
+    }
+    return true;
+  }
+  // Vorschläge bei Tippfehlern: Wortanfang (3–4 Buchstaben) vergleichen
+  function fuzzySuggest(words, dose) {
+    var out = [];
+    words.forEach(function (w) {
+      if (w.length < 3) return;
+      var pre = w.slice(0, Math.min(4, w.length - 1));
+      if (pre.length < 3) pre = w.slice(0, 3);
+      PRODUCTS.forEach(function (p) {
+        if (p.s === 'raw' || out.indexOf(p) >= 0) return;
+        for (var i = 0; i < p.keys.length; i++) if (p.keys[i].indexOf(pre) === 0) { out.push(p); break; }
+      });
+    });
+    if (dose) {
+      var d = out.filter(function (p) { return doseEq(p, dose); });
+      if (d.length) out = d;
+    }
+    out.sort(function (a, b) { return (a.blend ? 1 : 0) - (b.blend ? 1 : 0) || a.so - b.so; });
+    return uniq(out).slice(0, 3).map(function (p) { return p.c; });
+  }
+  function suggest(scored) {
+    return uniq(scored.slice(0, 6).map(function (x) { return x.p; })).filter(function (p) { return !p.blend; }).slice(0, 3).map(function (p) { return p.c; });
   }
 
   function uniq(arr) { var seen = {}; return arr.filter(function (p) { if (seen[p.c]) return false; seen[p.c] = 1; return true; }); }
