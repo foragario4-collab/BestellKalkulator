@@ -152,13 +152,45 @@
 
   /* ---------- Berechnung ---------- */
   var OPEN = { unknown: 1, nodose: 1, needdose: 1, askform: 1, confirm: 1, choose: 1, askqty: 1 };
-  function personCalc(p) {
-    var items = L.parseText(p.text || '', p.ov).concat(cartItems(p));
+  function applyOrderChanges(items, o) {
+    if (!o) return items;
+    var sub = o.subst || {}, un = o.unavail || {};
+    items.forEach(function (it) {
+      if (it.status !== 'ok' || !it.code) return;
+      var to = sub[it.code];
+      if (to && L.byCode(to)) {
+        var np = L.byCode(to), op = L.byCode(it.code);
+        it.origCode = it.code; it.code = np.c;
+        if (np.s !== op.s || (np.s === 'oil' && it.unit !== 'vial' && it.unit !== 'kit')) it.unit = L.defaultUnit(np, it.unit === 'vial' ? 'vial' : null);
+      }
+      if (un[it.code]) it.status = 'unavail';
+    });
+    return items;
+  }
+  function personCalc(p, o) {
+    if (!o) o = findOrderOf(p);
+    var items = applyOrderChanges(L.parseText(p.text || '', p.ov).concat(cartItems(p)), o);
     var priced = L.priceItems(items);
     var issues = items.filter(function (i) { return OPEN[i.status]; }).length;
     var count = items.filter(function (i) { return i.status === 'ok'; }).length;
     var adj = adjSum(p.adj);
-    return { items: items, priced: priced, issues: issues, count: count, adj: adj, end: L.round2(priced.total + adj) };
+    var end = L.round2(priced.total + adj);
+    return { items: items, priced: priced, issues: issues, count: count, adj: adj, end: end, pay: payInfo(p, o, end) };
+  }
+  function findOrderOf(p) {
+    for (var i = 0; i < db.orders.length; i++) if (db.orders[i].persons.indexOf(p) >= 0) return db.orders[i];
+    return null;
+  }
+  /* Zahlungen: in Euro gerechnet (Dollar-Zahlungen werden mit dem Kurs umgerechnet) */
+  function payInfo(p, o, endUsd) {
+    var r = curRate(o) || 0;
+    var totalEur = L.round2(endUsd * r), paid = 0;
+    (p.pays || []).forEach(function (x) { paid += x.cur === 'USD' ? (Number(x.amt) || 0) * r : (Number(x.amt) || 0); });
+    paid = L.round2(paid);
+    var legacy = p.paid && !(p.pays || []).length;
+    var open = legacy ? 0 : L.round2(totalEur - paid);
+    var state = endUsd <= 0 ? 'none' : (open <= 0.005 ? 'paid' : (paid > 0 ? 'part' : 'open'));
+    return { totalEur: totalEur, paid: legacy ? totalEur : paid, open: open < 0 && !legacy ? open : Math.max(0, open), over: open < -0.005, state: state, rate: r };
   }
   function defShip() { var v = db.settings.shipping; return v != null && !isNaN(v) ? v : 50; }
   function shipOf(o) { return o.shipping != null && !isNaN(o.shipping) ? o.shipping : defShip(); }
@@ -172,14 +204,17 @@
   function orderCalc(o) {
     var all = [], persons = [], sum = 0, issues = 0;
     o.persons.forEach(function (p) {
-      var c = personCalc(p);
+      var c = personCalc(p, o);
       persons.push({ p: p, c: c });
       sum += c.priced.total; issues += c.issues;
       all = all.concat(c.items);
     });
     var agg = L.priceItems(all);
+    var unav = L.priceItems(all.filter(function (i) { return i.status === 'unavail'; }).map(function (i) { return { status: 'ok', code: i.code, qty: i.qty, unit: i.unit }; }));
     var ship = shipOf(o), adj = adjSum(o.adj);
-    return { persons: persons, agg: agg, sumPersons: L.round2(sum), issues: issues, ship: ship, adj: adj, end: L.round2(agg.total + ship + adj) };
+    var paid = 0, open = 0;
+    persons.forEach(function (x) { paid += x.c.pay.paid; open += Math.max(0, x.c.pay.open); });
+    return { persons: persons, agg: agg, unav: unav, sumPersons: L.round2(sum), issues: issues, ship: ship, adj: adj, end: L.round2(agg.total + ship + adj), paid: L.round2(paid), open: L.round2(open) };
   }
 
   /* ---------- Navigation ---------- */
@@ -258,7 +293,8 @@
       groups[k].forEach(function (o) {
         var c = orderCalc(o), r = curRate(o), d = dObj(o.date);
         var sub = esc(o.persons.length + (o.persons.length === 1 ? ' Person' : ' Personen'));
-        if (c.issues) sub += '<span class="sepd">·</span><span class="warnc">' + c.issues + ' offen</span>';
+        if (c.issues) sub += '<span class="sepd">·</span><span class="warnc">' + c.issues + (c.issues === 1 ? ' Frage' : ' Fragen') + '</span>';
+        if (c.open > 0.005) sub += '<span class="sepd">·</span><span class="warnc">' + eurFmt(c.open) + ' offen</span>';
         if (o.tracking) sub += '<span class="sepd">·</span>Versendet';
         h += '<div class="row tap ind" data-act="openOrder" data-id="' + o.id + '">' +
           '<div class="dtile"><span>' + WDS[d.getDay()] + '</span><b>' + d.getDate() + '</b></div>' +
@@ -285,7 +321,8 @@
     h += '<div class="sec" style="margin-top:18px"><div class="card"><div class="hero">' +
       '<div class="l">Total</div><div class="big" data-tot="endUsd">' + usd(c.end) + '</div>' +
       '<div class="eur" data-tot="endEurA">' + (r ? eurFmt(c.end * r) : '– €') + '</div>' +
-      '<div class="meta">' + o.persons.length + (o.persons.length === 1 ? ' Person' : ' Personen') + '<span class="sepd">·</span>' + npos + (npos === 1 ? ' Position' : ' Positionen') + (c.issues ? '<span class="sepd">·</span><span class="warnc">' + c.issues + ' offen</span>' : '') + '</div></div>' +
+      '<div class="meta">' + o.persons.length + (o.persons.length === 1 ? ' Person' : ' Personen') + '<span class="sepd">·</span>' + npos + (npos === 1 ? ' Position' : ' Positionen') + (c.issues ? '<span class="sepd">·</span><span class="warnc">' + c.issues + ' Fragen</span>' : '') + '</div></div>' +
+      (o.persons.length ? '<div class="paybar"><div><span class="l">Bezahlt</span><span class="v okc">' + eurFmt(c.paid) + '</span></div><div><span class="l">Offen</span><span class="v' + (c.open > 0.005 ? ' warnc' : '') + '">' + eurFmt(c.open) + '</span></div></div>' : '') +
       '<div class="row"><div class="main"><div class="t" style="font-size:16px">Kurs fixieren</div><div class="s">' +
       (o.fixRate ? '1 $ = ' + rateFmt(o.fixRate) + ' € (fixiert)' : '1 $ = ' + rateFmt(r) + ' € (live)') + '</div></div>' +
       '<button class="sw' + (o.fixRate ? ' on' : '') + '" data-act="toggleFix" aria-label="Kurs fixieren"></button></div></div></div>';
@@ -295,11 +332,13 @@
     c.persons.forEach(function (x) {
       var p = x.p, pc = x.c;
       var sub = esc(pc.count + (pc.count === 1 ? ' Position' : ' Positionen'));
-      if (pc.issues) sub += '<span class="sepd">·</span><span class="warnc">' + pc.issues + ' offen</span>';
-      if (!p.text) sub = 'Noch kein Bestelltext';
+      if (pc.issues) sub = '<span class="warnc">' + pc.issues + (pc.issues === 1 ? ' Frage offen' : ' Fragen offen') + '</span>';
+      if (!p.text && !(p.cart || []).length) sub = 'Noch nichts bestellt';
+      var paySub = pc.pay.state === 'paid' ? '<span class="okc">✓ bezahlt</span>' :
+        (pc.pay.state === 'open' || pc.pay.state === 'part') ? '<span class="warnc">' + eurFmt(pc.pay.open) + ' offen</span>' : (r ? eurFmt(pc.end * r) : '–');
       h += '<div class="row tap ind" data-act="openPerson" data-id="' + p.id + '"><div class="avatar">' + esc(initials(p.name)) + '</div>' +
-        '<div class="main"><div class="t">' + esc(p.name) + (p.paid ? ' <span class="okc" style="font-size:15px;font-weight:500">✓ bezahlt</span>' : '') + '</div><div class="tagline">' + sub + '</div></div>' +
-        '<div class="right"><div class="t">' + usd(pc.end) + '</div><div class="s">' + (r ? eurFmt(pc.end * r) : '–') + '</div></div>' + CHEV + '</div>';
+        '<div class="main"><div class="t">' + esc(p.name) + '</div><div class="tagline">' + sub + '</div></div>' +
+        '<div class="right"><div class="t">' + usd(pc.end) + '</div><div class="s">' + paySub + '</div></div>' + CHEV + '</div>';
     });
     h += '<div class="row tap" data-act="addPerson"><div class="main"><div class="t blue">Person hinzufügen</div></div></div>';
     h += '</div></div>';
@@ -309,7 +348,24 @@
       var save10 = L.round2(c.sumPersons - c.agg.total);
       h += summaryBlock('order', 'Alles zusammen', c.agg.lines, c.agg.total, c.ship, o.adj, c.end, r, save10 > 0.005 ? save10 : 0);
       if (c.agg.missing.length) h += '<div class="sf orange">Ohne Preis in der Liste: ' + esc(c.agg.missing.join(', ')) + '</div>';
+      h += '<div class="sf">Tippe auf ein Produkt, um es als nicht verfügbar zu markieren oder zu ersetzen.</div>';
       h += '<div class="btnrow"><button class="btn" data-act="copyOrder">' + ICON_COPY + 'Kopieren</button><button class="btn" data-act="shareOrder">' + ICON_SHARE + 'Teilen</button></div>';
+    }
+
+    if (c.unav.lines.length) {
+      h += '<div class="sec"><div class="sh">Nicht verfügbar</div><div class="card"><div class="rcpt">';
+      c.unav.lines.forEach(function (l) {
+        h += '<div class="rc tap" data-act="aggItem" data-code="' + esc(l.p.c) + '" style="margin:0 -16px;padding:6px 16px"><span class="c strike">' + esc(l.p.c) + '</span><span class="q strike">' + esc(L.fmtQ(l.qty) + ' ' + L.unitLabel(l.unit, l.qty)) + '</span><span class="p red" style="font-weight:500;font-size:14px">nicht verfügbar</span></div>';
+      });
+      h += '</div></div><div class="sf">Wird bei allen Personen nicht berechnet. Antippen zum Rückgängigmachen.</div></div>';
+    }
+    if (o.subst && Object.keys(o.subst).length) {
+      h += '<div class="sec"><div class="sh">Ersetzt</div><div class="card">';
+      Object.keys(o.subst).forEach(function (from) {
+        var fp = L.byCode(from), tp = L.byCode(o.subst[from]); if (!fp || !tp) return;
+        h += '<div class="row tap" data-act="aggItem" data-code="' + esc(tp.c) + '" data-from="' + esc(from) + '"><div class="main"><div class="t" style="font-size:16px">' + esc(from) + ' → ' + esc(tp.c) + '</div><div class="s">' + esc(shortName(fp)) + ' → ' + esc(shortName(tp)) + '</div></div>' + CHEV + '</div>';
+      });
+      h += '</div></div>';
     }
 
     // Sendung
@@ -341,19 +397,43 @@
     h += '<div class="btnrow" style="margin-top:12px"><button class="btn primary" data-act="openShop">' + ICON_BAG + 'Shop öffnen</button></div>' +
       '<div class="sf" style="text-align:center;padding:7px 30px 0">Gib das Handy weiter – die Person sucht selbst aus.</div>';
     h += '<div id="pres">' + personResult(o, p) + '</div>';
-    h += '<div class="sec"><div class="card"><div class="row"><div class="main"><div class="t">Bezahlt</div></div><button class="sw' + (p.paid ? ' on' : '') + '" data-act="togglePaid"></button></div></div></div>';
+    h += '<div id="ppay">' + payBlock(o, p) + '</div>';
     h += trackingBlock(p.tracking, 'person');
     h += '<div class="sec"><div class="card"><div class="row tap" data-act="deletePerson"><div class="main"><div class="t red" style="text-align:center">Person entfernen</div></div></div></div></div>';
     h += '<div class="spacer"></div>';
     return h;
   }
 
+  function payBlock(o, p) {
+    var c = personCalc(p, o), pi = c.pay, r = pi.rate;
+    if (c.end <= 0 && !(p.pays || []).length) return '';
+    var h = '<div class="sec"><div class="sh"><span>Zahlung</span><button class="hbtn" data-act="payNew">' + ICON_PLUS_S + '</button></div><div class="card">';
+    h += '<div class="sumline" style="padding-top:13px"><span class="k tx">Zu zahlen</span><span class="v">' + eurFmt(pi.totalEur) + '</span></div>';
+    if (p.paid && !(p.pays || []).length) {
+      h += '<div class="sumline tap" data-act="payLegacy"><span class="k tx"><span class="sgn subc">−</span>Als bezahlt markiert</span><span class="v okc">' + eurFmt(pi.totalEur) + '</span></div>';
+    }
+    (p.pays || []).forEach(function (x) {
+      var eur = x.cur === 'USD' ? (Number(x.amt) || 0) * r : Number(x.amt) || 0;
+      h += '<div class="sumline tap" data-act="payEdit" data-id="' + x.id + '"><span class="k tx"><span class="sgn subc">−</span>Bezahlt' + (x.date ? ' <span class="subc">' + esc(dMid(x.date)) + '</span>' : '') + (x.note ? ' <span class="subc">· ' + esc(x.note) + '</span>' : '') + '</span>' +
+        '<span class="v">' + (x.cur === 'USD' ? usd(Number(x.amt)) + ' <span class="subc" style="font-weight:400">(' + eurFmt(eur) + ')</span>' : eurFmt(eur)) + '</span></div>';
+    });
+    if (pi.over) h += '<div class="sumline big"><span class="k">Zu viel bezahlt</span><span class="v blue">' + eurFmt(-pi.open) + '</span></div>';
+    else if (pi.state === 'paid') h += '<div class="sumline big"><span class="k">Offen</span><span class="v okc">✓ bezahlt</span></div>';
+    else h += '<div class="sumline big"><span class="k">Offen</span><span class="v warnc">' + eurFmt(pi.open) + '</span></div>';
+    h += '</div>';
+    if (pi.state !== 'paid' && !pi.over) h += '<div class="btnrow"><button class="btn" data-act="payNew">Zahlung eintragen</button><button class="btn" data-act="payAll">Alles bezahlt</button></div>';
+    return h + '</div>';
+  }
+
   function personResult(o, p) {
-    var c = personCalc(p), r = curRate(o), h = '';
+    var c = personCalc(p, o), r = curRate(o), h = '';
     var cart = (p.cart || []).filter(function (x) { return L.byCode(x.c) && x.q > 0; });
     if (cart.length) {
       h += '<div class="sec"><div class="sh"><span>Warenkorb</span><button class="hbtn" data-act="openShop">Shop</button></div><div class="card">';
-      cart.forEach(function (x) { h += cartRow(x); });
+      c.items.filter(function (i) { return i.cart; }).forEach(function (i) {
+        if (i.status === 'unavail' || i.origCode) h += itemRow(i).replace('data-act="editItem"', 'data-act="shopProduct" data-code="' + esc(i.origCode || i.code) + '"');
+        else h += cartRow({ c: i.code, q: i.qty, u: i.unit });
+      });
       h += '</div></div>';
     }
     var parsedOnly = c.items.filter(function (i) { return !i.cart; });
@@ -387,7 +467,7 @@
       '<button class="hbtn" data-act="adjNew" data-scope="' + scope + '" aria-label="Plus oder Minus hinzufügen">' + ICON_PLUS_S + '</button></div><div class="card">';
     h += '<div class="rcpt">';
     lines.forEach(function (l) {
-      h += '<div class="rc"><span class="c">' + esc(l.p.c) + '</span><span class="q">' + esc(L.fmtQ(l.qty) + ' ' + L.unitLabel(l.unit, l.qty)) + '</span><span class="p">' + (l.total != null ? usd(l.total) : '–') + '</span></div>';
+      h += '<div class="rc' + (scope === 'order' ? ' tap" data-act="aggItem" data-code="' + esc(l.p.c) + '" style="margin:0 -16px;padding:5px 16px' : '') + '"><span class="c">' + esc(l.p.c) + '</span><span class="q">' + esc(L.fmtQ(l.qty) + ' ' + L.unitLabel(l.unit, l.qty)) + '</span><span class="p">' + (l.total != null ? usd(l.total) : '–') + '</span></div>';
     });
     h += '</div>';
     h += '<div class="sumline"><span class="k">Zwischensumme</span><span class="v">' + usd(base) + '</span></div>';
@@ -450,7 +530,7 @@
   function updateTotals() {
     var t = top(), o = ctxOrder(); if (!o) return;
     var end, r = curRate(o);
-    if (t.v === 'person') { var p = ctxPerson(); if (!p) return; end = personCalc(p).end; }
+    if (t.v === 'person') { var p = ctxPerson(); if (!p) return; end = personCalc(p, o).end; }
     else end = orderCalc(o).end;
     document.querySelectorAll('[data-tot="endUsd"],[data-tot="endUsdB"]').forEach(function (e) { e.textContent = usd(end); });
     document.querySelectorAll('[data-tot="endEur"]').forEach(function (e) { e.textContent = r ? eurFmt(end * r) : '–'; });
@@ -469,9 +549,14 @@
     if (it.status === 'ignored') {
       return '<div class="it ign tap" data-act="editItem" data-key="' + key + '"><div class="top"><div class="nm">' + esc(it.line) + '</div><div class="q">ignoriert</div></div></div>';
     }
+    if (it.status === 'unavail') {
+      var up = L.byCode(it.code);
+      return open + '<div class="top"><div class="nm strike">' + esc(up.n.replace(/\s*Cartridge$/i, '')) + ' <small>' + esc(up.d) + '</small></div><div class="q strike subc">' + esc(L.fmtQ(it.qty) + ' ' + L.unitLabel(it.unit, it.qty)) + '</div></div>' +
+        '<div class="orig"><span class="red">nicht verfügbar</span><span class="sepd">·</span>' + esc(up.c) + '<span class="sepd">·</span>' + (it.cart ? 'Warenkorb' : quote) + '</div></div>';
+    }
     if (it.status === 'ok') {
       var p = L.byCode(it.code);
-      var meta = esc(p.c) + (p.s === 'cart' ? '<span class="sepd">·</span>Cartridge' : '') + '<span class="sepd">·</span>' + quote + (it.manual ? '<span class="sepd">·</span>manuell' : '');
+      var meta = esc(p.c) + (p.s === 'cart' ? '<span class="sepd">·</span>Cartridge' : '') + (it.origCode ? '<span class="sepd">·</span><span class="blue">ersetzt ' + esc(it.origCode) + '</span>' : '') + '<span class="sepd">·</span>' + quote + (it.manual ? '<span class="sepd">·</span>manuell' : '');
       var h = open + '<div class="top"><div class="nm">' + esc(p.n.replace(/\s*Cartridge$/i, '')) + ' <small>' + esc(p.d) + '</small></div>' +
         '<div class="q">' + esc(L.fmtQ(it.qty) + ' ' + L.unitLabel(it.unit, it.qty)) + '</div></div><div class="orig">' + meta + '</div>';
       if (it.alts && it.alts.length && !it.manual) {
@@ -587,39 +672,54 @@
   }
   function shopStepper(p, x) {
     var u = L.defaultUnit(x), it = cartFind(p, x.c, u), q = it ? it.q : 0;
-    if (!q) return '<button class="addbtn" data-act="shopInc" data-code="' + esc(x.c) + '" aria-label="Hinzufügen">' + ICON_PLUS_S + '</button>';
-    return '<div class="qstep"><button data-act="shopDec" data-code="' + esc(x.c) + '" aria-label="Weniger">−</button>' +
-      '<span>' + esc(x.s === 'raw' ? L.fmtQ(q) + ' g' : L.fmtQ(q)) + '</span>' +
-      '<button data-act="shopInc" data-code="' + esc(x.c) + '" aria-label="Mehr">+</button></div>';
+    var shown = x.s === 'raw' ? L.fmtQ(q) : L.fmtQ(q);
+    return '<div class="qs' + (q ? ' on' : '') + '"><button data-act="shopDec" data-code="' + esc(x.c) + '" aria-label="Weniger"' + (q ? '' : ' disabled') + '>−</button>' +
+      '<span>' + esc(shown) + '</span><button data-act="shopInc" data-code="' + esc(x.c) + '" aria-label="Mehr">+</button></div>';
   }
-  function shopMeta(x) {
-    var parts = [];
-    if (x.s === 'cart') parts.push('Cartridge');
-    if (x.s === 'raw') {
-      if (x.p[1] != null) parts.push('500 g ' + usd(x.p[1]));
-      if (x.p[2] != null) parts.push('1 kg ' + usd(x.p[2]));
-      return parts.join(' · ') || 'Pulver';
-    }
-    parts.push(x.s === 'oral' ? 'Bottle' : 'Kit');
-    if (x.k) parts.push(x.k);
-    if ((x.s === 'pep' || x.s === 'oral') && x.p[1] != null && x.p[1] !== x.p[0]) parts.push('10+ ' + usd(x.p[1]));
-    if (x.s === 'oil' && x.p[0] != null) parts.push('Vial ' + usd(x.p[0]));
-    return parts.join(' · ');
+  function colHeads(sec) {
+    if (sec === 'oral') return ['Bottle', '10+'];
+    if (sec === 'oil') return ['Kit', 'Vial'];
+    if (sec === 'cart') return ['Kit', ''];
+    if (sec === 'raw') return ['100 g', '500 g'];
+    return ['Kit', '10+'];
+  }
+  function colVals(x) {
+    var p1 = x.p[0], p2 = x.p[1];
+    if (x.s === 'oil') return [x.p[1], x.p[0]];
+    if (x.s === 'cart') return [x.p[0], null];
+    if (x.s === 'raw') return [x.p[0], x.p[1]];
+    return [p1, p2 != null && p2 !== p1 ? p2 : null];
   }
   function shopList(p) {
     var q = state.shopQ.trim();
     var list = L.search(q, q ? 'all' : state.shopSec).filter(function (x) { return unitPriceShown(x, L.defaultUnit(x)) != null; });
     if (!list.length) return '<div class="empty" style="padding-top:44px"><b>Nichts gefunden</b>Versuche einen anderen Namen.</div>';
-    var h = '<div class="sec" style="margin-top:16px"><div class="card">';
+    var groups = [], cur = null;
     list.slice(0, 300).forEach(function (x) {
-      var pr = unitPriceShown(x, L.defaultUnit(x));
-      h += '<div class="srow">' +
-        '<div class="sl1 tap" data-act="shopProduct" data-code="' + esc(x.c) + '"><div class="nm">' + esc(x.n.replace(/\s*Cartridge$/i, '')) + (x.d ? ' <small>' + esc(x.d) + '</small>' : '') + '</div>' +
-        '<div class="pr">' + usd(pr) + (x.s === 'raw' ? '<small> /100 g</small>' : '') + '</div></div>' +
-        '<div class="sl2"><div class="meta">' + esc(shopMeta(x)) + '</div><div class="stc" data-stc="' + esc(x.c) + '">' + shopStepper(p, x) + '</div></div>' +
-        '</div>';
+      if (!cur || cur.s !== x.s) { cur = { s: x.s, items: [] }; groups.push(cur); }
+      cur.items.push(x);
     });
-    return h + '</div></div><div style="height:96px"></div>';
+    if (q) { // bei Suche nach Bereich ordnen
+      var order = ['pep', 'oral', 'oil', 'cart', 'raw'], m = {};
+      groups.forEach(function (g) { m[g.s] = (m[g.s] || []).concat(g.items); });
+      groups = order.filter(function (k) { return m[k]; }).map(function (k) { return { s: k, items: m[k] }; });
+    }
+    var h = '';
+    groups.forEach(function (g, gi) {
+      var hd = colHeads(g.s);
+      h += '<div class="sec" style="margin-top:' + (gi ? 22 : 16) + 'px">' + (q ? '<div class="sh">' + esc(L.SEC_LABEL[g.s]) + '</div>' : '') + '<div class="card">';
+      h += '<div class="srow head"><div class="sn">Produkt</div><div class="sp">' + hd[0] + '</div><div class="sp2">' + hd[1] + '</div><div class="stc">Menge</div></div>';
+      g.items.forEach(function (x) {
+        var v = colVals(x);
+        h += '<div class="srow">' +
+          '<div class="sn tap" data-act="shopProduct" data-code="' + esc(x.c) + '"><div class="t">' + esc(x.n.replace(/\s*Cartridge$/i, '')) + '</div><div class="d">' + esc([x.d, x.s === 'cart' ? 'Cartridge' : ''].filter(Boolean).join(' · ') || x.c) + '</div></div>' +
+          '<div class="sp">' + (v[0] != null ? usd(v[0]) : '–') + '</div>' +
+          '<div class="sp2">' + (v[1] != null ? usd(v[1]) : '') + '</div>' +
+          '<div class="stc" data-stc="' + esc(x.c) + '">' + shopStepper(p, x) + '</div></div>';
+      });
+      h += '</div></div>';
+    });
+    return h + '<div style="height:96px"></div>';
   }
   function shopUpdateRow(p, code) {
     var x = L.byCode(code);
@@ -817,7 +917,7 @@
     return t + '\nTotal: ' + plainUsd(c.end);
   }
   function personText(o, p) {
-    var c = personCalc(p), t = shortLines(c.priced.lines), extra = adjLines(p.adj);
+    var c = personCalc(p, o), t = shortLines(c.priced.lines), extra = adjLines(p.adj);
     if (extra.length) { extra.forEach(function (x) { t += '\n' + x; }); t += '\nTotal: ' + plainUsd(c.end); }
     return t;
   }
@@ -990,6 +1090,90 @@
       });
   }
 
+  /* Zahlung eintragen / bearbeiten */
+  function paySheet(id, presetAll) {
+    var p = ctxPerson(), o = ctxOrder(); if (!p) return;
+    p.pays = p.pays || [];
+    var x = null; if (id) for (var i = 0; i < p.pays.length; i++) if (p.pays[i].id === id) x = p.pays[i];
+    var pi = personCalc(p, o).pay;
+    var st = { cur: x ? x.cur : 'EUR' };
+    var amt0 = x ? numOut(x.amt) : (presetAll ? numOut(pi.open) : '');
+    var body = '<div class="sec" style="margin-top:10px"><div style="margin:0 16px 12px"><div class="segc"><button data-act="payCur" data-c="EUR" class="' + (st.cur === 'EUR' ? 'on' : '') + '">Euro €</button><button data-act="payCur" data-c="USD" class="' + (st.cur === 'USD' ? 'on' : '') + '">Dollar $</button></div></div>' +
+      '<div class="card"><div class="row"><div class="main"><div class="t">Betrag</div><div class="s">Noch offen: ' + eurFmt(pi.open) + '</div></div>' +
+      '<input class="inp" id="f_pamt" inputmode="decimal" placeholder="0" value="' + esc(amt0) + '" style="text-align:right;width:110px;flex:none;font-weight:600"><span class="subc" id="f_pcur" style="font-size:17px;flex:none">' + (st.cur === 'USD' ? '$' : '€') + '</span></div>' +
+      '<div class="row"><div class="main"><div class="t">Datum</div></div><input type="date" class="inp" id="f_pdate" value="' + esc(x && x.date ? x.date : todayIso()) + '" style="width:auto;text-align:right;flex:none;color:var(--blue)"></div>' +
+      '<div class="row"><input class="inp" id="f_pnote" placeholder="Notiz (optional), z. B. bar, Überweisung" value="' + esc(x ? x.note || '' : '') + '"></div></div></div>' +
+      (x ? '<div class="btnrow" style="margin-top:20px"><button class="btn danger" data-act="payRemove">Zahlung löschen</button></div>' : '');
+    openSheet(x ? 'Zahlung' : 'Zahlung eintragen', body, x ? 'Fertig' : 'Eintragen', function (el) {
+      var a = Math.abs(numIn(el.querySelector('#f_pamt').value));
+      if (!a) { toast('Bitte einen Betrag eingeben'); return; }
+      var rec = x || { id: uid() };
+      rec.amt = a; rec.cur = st.cur; rec.date = el.querySelector('#f_pdate').value || todayIso(); rec.note = el.querySelector('#f_pnote').value.trim();
+      if (!x) p.pays.push(rec);
+      p.paid = false;
+      save(); closeSheet(); render(true);
+    }, function (el) { if (!x && !presetAll) el.querySelector('#f_pamt').focus(); });
+    sheetCtx.pay = {
+      cur: function (c, btn) { st.cur = c; btn.parentNode.querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b === btn); }); document.getElementById('f_pcur').textContent = c === 'USD' ? '$' : '€'; },
+      remove: function () { p.pays = p.pays.filter(function (y) { return y !== x; }); save(); closeSheet(); render(true); }
+    };
+  }
+
+  /* Produkt in der Gesamtbestellung: nicht verfügbar / ersetzen */
+  function aggSheet(code, fromCode) {
+    var o = ctxOrder(); if (!o) return;
+    o.unavail = o.unavail || {}; o.subst = o.subst || {};
+    var pp = L.byCode(code); if (!pp) return;
+    var origFrom = fromCode || null;
+    if (!origFrom) Object.keys(o.subst).forEach(function (k) { if (o.subst[k] === code) origFrom = k; });
+    // wer hat das bestellt?
+    var who = [];
+    o.persons.forEach(function (p) {
+      var q = 0, u = '';
+      personCalc(p, o).items.forEach(function (i) { if (i.code === code && (i.status === 'ok' || i.status === 'unavail')) { q += i.qty; u = i.unit; } });
+      if (q) who.push({ n: p.name, q: q, u: u });
+    });
+    var isUn = !!o.unavail[code];
+    var body = '<div style="text-align:center;padding:4px 24px 16px"><div style="font-size:22px;font-weight:700;letter-spacing:-.02em">' + esc(pp.n.replace(/\s*Cartridge$/i, '')) + ' ' + esc(pp.d) + '</div>' +
+      '<div class="subc" style="margin-top:4px;font-size:15px">' + esc(pp.c) + (pp.s === 'cart' ? ' · Cartridge' : '') + (origFrom ? ' · ersetzt ' + esc(origFrom) : '') + (isUn ? ' · <span class="red">nicht verfügbar</span>' : '') + '</div></div>';
+    if (who.length) {
+      body += '<div class="sec" style="margin-top:0"><div class="sh">Bestellt von</div><div class="card">';
+      who.forEach(function (w) { body += '<div class="row"><div class="main"><div class="t" style="font-size:16px">' + esc(w.n) + '</div></div><div class="right subc">' + esc(L.fmtQ(w.q) + ' ' + L.unitLabel(w.u, w.q)) + '</div></div>'; });
+      body += '</div></div>';
+    }
+    body += '<div class="sec"><div class="card">' +
+      '<div class="row tap" data-act="aggUnavail"><div class="main"><div class="t ' + (isUn ? 'blue' : 'red') + '">' + (isUn ? 'Wieder verfügbar' : 'Nicht verfügbar') + '</div><div class="s">' + (isUn ? 'Wird wieder bei allen berechnet' : 'Wird bei allen Personen nicht berechnet') + '</div></div></div>' +
+      '<div class="row tap" data-act="aggReplace"><div class="main"><div class="t blue">Durch anderes Produkt ersetzen</div><div class="s">Gilt für alle Personen dieser Bestellung</div></div>' + CHEV + '</div>' +
+      (origFrom ? '<div class="row tap" data-act="aggUnreplace"><div class="main"><div class="t blue">Ersetzung aufheben</div><div class="s">Zurück zu ' + esc(origFrom) + '</div></div></div>' : '') +
+      '</div></div><div id="f_rep"></div>';
+    openSheet(pp.c, body, null, null);
+    sheetCtx.agg = {
+      unavail: function () { if (o.unavail[code]) delete o.unavail[code]; else o.unavail[code] = true; save(); closeSheet(); render(true); toast(o.unavail[code] ? 'Als nicht verfügbar markiert' : 'Wieder verfügbar'); },
+      unreplace: function () { delete o.subst[origFrom]; save(); closeSheet(); render(true); toast('Ersetzung aufgehoben'); },
+      replace: function () {
+        var box = document.getElementById('f_rep');
+        box.innerHTML = '<div class="sec"><div class="sh">Ersetzen durch</div></div><div class="search" style="margin-top:0">' + ICON_SEARCH + '<input id="f_rq" placeholder="Name oder Code" autocomplete="off" spellcheck="false" value="' + esc(pp.n.split(/[\s(]/)[0]) + '"></div><div id="f_rres"></div>';
+        var inp = document.getElementById('f_rq');
+        var draw = function () {
+          var list = L.search(inp.value, 'all').filter(function (x) { return x.c !== code; }).slice(0, 20);
+          var hh = '<div class="card" style="margin-top:10px">';
+          list.forEach(function (x) {
+            hh += '<div class="row tap" data-act="aggPick" data-code="' + esc(x.c) + '"><div class="main"><div class="t" style="font-size:16px">' + esc(x.n.replace(/\s*Cartridge$/i, '')) + ' <span class="subc" style="font-size:14px">' + esc(x.d) + '</span></div><div class="s">' + esc(x.c + (x.s === 'cart' ? ' · Cartridge' : '') + ' · ' + L.SEC_LABEL[x.s]) + '</div></div><div class="right subc" style="font-size:15px">' + esc(x.p[0] != null ? usd(x.s === 'oil' && x.p[1] != null ? x.p[1] : x.p[0]) : '') + '</div></div>';
+          });
+          document.getElementById('f_rres').innerHTML = hh + '</div>';
+        };
+        inp.addEventListener('input', draw); draw();
+        setTimeout(function () { box.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
+      },
+      pick: function (to) {
+        var from = origFrom || code;
+        delete o.unavail[code];
+        if (to === from) delete o.subst[from]; else o.subst[from] = to;
+        save(); closeSheet(); render(true); toast(from + ' ersetzt durch ' + to);
+      }
+    };
+  }
+
   /* ---------- Aktionen ---------- */
   function ctxOrder() { var t = top(); return findOrder(t.v === 'person' || t.v === 'shop' ? t.oid : t.id); }
   function ctxPerson() { var t = top(); return t.v === 'person' || t.v === 'shop' ? findPerson(findOrder(t.oid), t.pid) : null; }
@@ -997,7 +1181,7 @@
     var t = top();
     if (t.v !== 'person' || state.tab !== 'orders') { render(true); return; }
     var o = findOrder(t.oid), p = findPerson(o, t.pid), box = document.getElementById('pres');
-    if (box && p) box.innerHTML = personResult(o, p); else render(true);
+    if (box && p) { box.innerHTML = personResult(o, p); var pb = document.getElementById('ppay'); if (pb) pb.innerHTML = payBlock(o, p); } else render(true);
   }
 
   var actions = {
@@ -1108,6 +1292,17 @@
     shopRemove: function () { if (sheetCtx && sheetCtx.shop) sheetCtx.shop.remove(); },
     openCart: function () { cartSheet(); },
     cartStep: function (el) { if (sheetCtx && sheetCtx.cart) sheetCtx.cart.step(parseInt(el.dataset.i, 10), parseFloat(el.dataset.d)); },
+    payNew: function () { paySheet(null, false); },
+    payAll: function () { paySheet(null, true); },
+    payEdit: function (el) { paySheet(el.dataset.id, false); },
+    payLegacy: function () { var p = ctxPerson(); if (p) { p.paid = false; save(); render(true); toast('Markierung entfernt'); } },
+    payCur: function (el) { if (sheetCtx && sheetCtx.pay) sheetCtx.pay.cur(el.dataset.c, el); },
+    payRemove: function () { if (sheetCtx && sheetCtx.pay) sheetCtx.pay.remove(); },
+    aggItem: function (el) { aggSheet(el.dataset.code, el.dataset.from || null); },
+    aggUnavail: function () { if (sheetCtx && sheetCtx.agg) sheetCtx.agg.unavail(); },
+    aggReplace: function () { if (sheetCtx && sheetCtx.agg) sheetCtx.agg.replace(); },
+    aggUnreplace: function () { if (sheetCtx && sheetCtx.agg) sheetCtx.agg.unreplace(); },
+    aggPick: function (el) { if (sheetCtx && sheetCtx.agg) sheetCtx.agg.pick(el.dataset.code); },
     pickQty: function (el, e) {
       e.stopPropagation();
       var p = ctxPerson(), np = L.byCode(el.dataset.code);

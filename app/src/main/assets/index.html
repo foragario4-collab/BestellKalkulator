@@ -58,7 +58,7 @@ button{border:0;background:none;padding:0;cursor:pointer}
 .sf{font-size:13px;color:var(--sub);padding:7px 36px 0;line-height:1.38}
 .card{background:var(--card);border-radius:12px;margin:0 16px;overflow:hidden}
 .row{display:flex;align-items:center;gap:12px;min-height:44px;padding:11px 16px;position:relative;background:var(--card)}
-.row+.row::before,.row+.rowx::before,.rowx+.row::before{content:"";position:absolute;top:0;left:16px;right:0;height:.5px;background:var(--sep)}
+.row+.row::before,.row+.rowx::before,.rowx+.row::before{content:"";position:absolute;top:0;left:16px;right:16px;height:.5px;background:var(--sep)}
 .row.ind+.row::before{left:64px}
 .row.ind2+.row::before{left:76px}
 .tap:active{background:var(--fill2)!important}
@@ -109,12 +109,13 @@ html.dark .dtile{background:var(--card2);box-shadow:none}
 .rc .q{color:var(--sub);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rc .p{flex:none;font-weight:500}
 .sumline{display:flex;justify-content:space-between;align-items:baseline;padding:11px 16px;position:relative;gap:12px}
-.sumline::before{content:"";position:absolute;top:0;left:16px;right:0;height:.5px;background:var(--sep)}
+.sumline::before{content:"";position:absolute;top:0;left:16px;right:16px;height:.5px;background:var(--sep)}
 .sumline .k{color:var(--sub);font-size:16px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sumline .k.tx{color:var(--text)}
 .sumline .v{font-weight:500;font-size:16px;flex:none}
 .sumline.big .k{color:var(--text);font-weight:600;font-size:17px}
 .sumline.big .v{font-size:22px;font-weight:700;letter-spacing:-.02em}
+.card>.sumline:first-child::before{display:none}
 .sgn{display:inline-block;width:14px;font-weight:600}
 
 /* Switch */
@@ -140,7 +141,7 @@ html.dark .dtile{background:var(--card2);box-shadow:none}
 
 /* Erkannte Zeilen */
 .it{padding:11px 16px;position:relative}
-.it+.it::before{content:"";position:absolute;top:0;left:16px;right:0;height:.5px;background:var(--sep)}
+.it+.it::before{content:"";position:absolute;top:0;left:16px;right:16px;height:.5px;background:var(--sep)}
 .it .top{display:flex;align-items:center;gap:10px}
 .it .nm{flex:1;min-width:0;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .it .nm small{color:var(--sub);font-size:15px}
@@ -212,21 +213,30 @@ body.shopmode #app{padding-bottom:calc(20px + var(--nb))}
 .cb-r{text-align:right;font-weight:700;font-size:17px;line-height:1.15;font-variant-numeric:tabular-nums}
 .cb-r small{display:block;font-size:12px;font-weight:500;opacity:.8}
 .stepper.big button{width:48px;height:38px}
-.srow{position:relative;padding:11px 16px 10px;background:var(--card)}
-.srow+.srow::before{content:"";position:absolute;top:0;left:16px;right:0;height:.5px;background:var(--sep)}
-.sl1{display:flex;align-items:baseline;gap:12px;margin:-11px -16px 0;padding:11px 16px 0}
-.sl1 .nm{flex:1;min-width:0;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sl1 .nm small{color:var(--sub);font-size:15px}
-.sl1 .pr{flex:none;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
-.sl1 .pr small{font-size:13px;font-weight:400;color:var(--sub)}
-.sl2{display:flex;align-items:center;gap:12px;margin-top:6px;min-height:32px}
-.sl2 .meta{flex:1;min-width:0;font-size:14px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
-.stc{flex:none;display:flex;justify-content:flex-end;min-width:32px}
-.qstep{display:flex;align-items:center;height:32px;border-radius:16px;background:var(--blue);color:#fff}
-.qstep button{width:36px;height:32px;color:#fff;font-size:20px;font-weight:500;display:flex;align-items:center;justify-content:center}
-.qstep button:active{opacity:.55}
-.qstep span{min-width:24px;text-align:center;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
-@keyframes qsIn{from{transform:scale(.7);opacity:0}to{transform:none;opacity:1}}
+.srow{position:relative;display:flex;align-items:center;gap:8px;padding:10px 16px;min-height:58px;background:var(--card)}
+.srow+.srow::before{content:"";position:absolute;top:0;left:16px;right:16px;height:.5px;background:var(--sep)}
+.srow.head{min-height:0;padding:10px 16px 7px;font-size:12px;color:var(--sub);text-transform:uppercase;letter-spacing:.02em;font-weight:500}
+.srow.head .sp,.srow.head .sp2{font-weight:500;color:var(--sub);font-size:12px}
+.srow.head .stc{justify-content:center;width:92px}
+.sn{flex:1;min-width:0;margin:-10px 0;padding:10px 0;border-radius:8px}
+.sn .t{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.01em}
+.sn .d{font-size:13px;color:var(--sub);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp{width:46px;flex:none;text-align:right;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.sp2{width:40px;flex:none;text-align:right;font-size:14px;color:var(--sub);font-variant-numeric:tabular-nums}
+.stc{flex:none;display:flex;justify-content:flex-end;width:92px;margin-left:4px}
+.qs{display:flex;align-items:center;height:30px;border-radius:15px;background:var(--fill2);width:92px;justify-content:space-between}
+.qs button{width:30px;height:30px;font-size:19px;font-weight:500;color:var(--blue);display:flex;align-items:center;justify-content:center}
+.qs button[disabled]{color:var(--ter)}
+.qs button:active{opacity:.5}
+.qs span{flex:1;text-align:center;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--sub)}
+.qs.on{background:var(--tint)}
+.qs.on span{color:var(--blue)}
+.strike{text-decoration:line-through;text-decoration-thickness:1px}
+.paybar{display:flex;margin:0 16px;border-top:.5px solid var(--sep)}
+.paybar>div{flex:1;padding:12px 0;display:flex;flex-direction:column;align-items:center;gap:2px}
+.paybar>div+div{box-shadow:inset .5px 0 0 var(--sep)}
+.paybar .l{font-size:12px;color:var(--sub);text-transform:uppercase;letter-spacing:.02em}
+.paybar .v{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
 .stepper span{min-width:40px;text-align:center;font-size:18px;font-weight:600}
 .spin{animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
