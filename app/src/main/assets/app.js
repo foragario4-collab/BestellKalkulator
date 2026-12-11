@@ -585,23 +585,52 @@
     h += '<div id="cartbar">' + cartBar(p) + '</div>';
     return h;
   }
+  function shopStepper(p, x) {
+    var u = L.defaultUnit(x), it = cartFind(p, x.c, u), q = it ? it.q : 0;
+    if (!q) return '<button class="addbtn" data-act="shopInc" data-code="' + esc(x.c) + '" aria-label="Hinzufügen">' + ICON_PLUS_S + '</button>';
+    return '<div class="qstep"><button data-act="shopDec" data-code="' + esc(x.c) + '" aria-label="Weniger">−</button>' +
+      '<span>' + esc(x.s === 'raw' ? L.fmtQ(q) + ' g' : L.fmtQ(q)) + '</span>' +
+      '<button data-act="shopInc" data-code="' + esc(x.c) + '" aria-label="Mehr">+</button></div>';
+  }
+  function shopMeta(x) {
+    var parts = [];
+    if (x.s === 'cart') parts.push('Cartridge');
+    if (x.s === 'raw') {
+      if (x.p[1] != null) parts.push('500 g ' + usd(x.p[1]));
+      if (x.p[2] != null) parts.push('1 kg ' + usd(x.p[2]));
+      return parts.join(' · ') || 'Pulver';
+    }
+    parts.push(x.s === 'oral' ? 'Bottle' : 'Kit');
+    if (x.k) parts.push(x.k);
+    if ((x.s === 'pep' || x.s === 'oral') && x.p[1] != null && x.p[1] !== x.p[0]) parts.push('10+ ' + usd(x.p[1]));
+    if (x.s === 'oil' && x.p[0] != null) parts.push('Vial ' + usd(x.p[0]));
+    return parts.join(' · ');
+  }
   function shopList(p) {
     var q = state.shopQ.trim();
-    var list = L.search(q, q ? 'all' : state.shopSec).filter(function (x) { return unitPriceShown(x, L.defaultUnit(x)) != null || x.p.some(function (v) { return v != null; }); });
+    var list = L.search(q, q ? 'all' : state.shopSec).filter(function (x) { return unitPriceShown(x, L.defaultUnit(x)) != null; });
     if (!list.length) return '<div class="empty" style="padding-top:44px"><b>Nichts gefunden</b>Versuche einen anderen Namen.</div>';
     var h = '<div class="sec" style="margin-top:16px"><div class="card">';
     list.slice(0, 300).forEach(function (x) {
-      var u = L.defaultUnit(x), pr = unitPriceShown(x, u), inC = cartQty(p, x.c);
-      var unitTxt = x.s === 'raw' ? '100 g' : x.s === 'oral' ? 'Bottle' : 'Kit';
-      h += '<div class="row tap" data-act="shopProduct" data-code="' + esc(x.c) + '">' +
-        '<div class="main"><div class="t">' + esc(x.n.replace(/\s*Cartridge$/i, '')) + (x.d ? ' <span class="subc" style="font-size:15px">' + esc(x.d) + '</span>' : '') + '</div>' +
-        '<div class="s">' + esc((x.s === 'cart' ? 'Cartridge · ' : '') + (x.k || unitTxt)) + '</div></div>' +
-        '<div class="right" style="margin-right:2px"><div class="t">' + (pr != null ? usd(pr) : '–') + '</div><div class="s">' + unitTxt + '</div></div>' +
-        (inC ? '<button class="addbtn in" data-act="shopProduct" data-code="' + esc(x.c) + '">' + esc(L.fmtQ(x.s === 'raw' ? inC / 100 : inC)) + '</button>'
-             : '<button class="addbtn" data-act="quickAdd" data-code="' + esc(x.c) + '" aria-label="Hinzufügen">' + ICON_PLUS_S + '</button>') +
+      var pr = unitPriceShown(x, L.defaultUnit(x));
+      h += '<div class="srow">' +
+        '<div class="sl1 tap" data-act="shopProduct" data-code="' + esc(x.c) + '"><div class="nm">' + esc(x.n.replace(/\s*Cartridge$/i, '')) + (x.d ? ' <small>' + esc(x.d) + '</small>' : '') + '</div>' +
+        '<div class="pr">' + usd(pr) + (x.s === 'raw' ? '<small> /100 g</small>' : '') + '</div></div>' +
+        '<div class="sl2"><div class="meta">' + esc(shopMeta(x)) + '</div><div class="stc" data-stc="' + esc(x.c) + '">' + shopStepper(p, x) + '</div></div>' +
         '</div>';
     });
-    return h + '</div></div><div style="height:90px"></div>';
+    return h + '</div></div><div style="height:96px"></div>';
+  }
+  function shopUpdateRow(p, code) {
+    var x = L.byCode(code);
+    document.querySelectorAll('[data-stc="' + code + '"]').forEach(function (e) { e.innerHTML = shopStepper(p, x); });
+    var cb = document.getElementById('cartbar');
+    if (cb) {
+      var had = !!cb.querySelector('.cartbtn');
+      cb.innerHTML = cartBar(p);
+      var nb = cb.querySelector('.cartbtn');
+      if (nb && had) { nb.style.animation = 'none'; void nb.offsetWidth; nb.style.animation = ''; nb.classList.add('bump'); }
+    }
   }
   function cartBar(p) {
     var ct = cartTotals(p), r = curRate(ctxOrder());
@@ -1060,13 +1089,19 @@
     },
     shopSec: function (el) { state.shopSec = el.dataset.sec; state.shopQ = ''; var i = document.getElementById('sq'); if (i) i.value = ''; document.querySelectorAll('.seg button').forEach(function (b) { b.classList.toggle('on', b === el); }); refreshShop(); window.scrollTo(0, 0); },
     shopProduct: function (el, e) { if (e) e.stopPropagation(); productSheet(el.dataset.code, el.dataset.unit || null); },
-    quickAdd: function (el, e) {
+    shopInc: function (el, e) {
       e.stopPropagation();
       var p = ctxPerson(), pp = L.byCode(el.dataset.code); if (!p || !pp) return;
       var u = L.defaultUnit(pp), x = cartFind(p, pp.c, u);
-      cartSet(p, pp.c, u, (x ? x.q : 0) + stepOf(pp));
-      toast('Im Warenkorb'); refreshShop();
-      var cb = document.querySelector('.cartbtn'); if (cb) { cb.classList.remove('bump'); void cb.offsetWidth; cb.classList.add('bump'); }
+      cartSet(p, pp.c, u, L.round2((x ? x.q : 0) + stepOf(pp)));
+      shopUpdateRow(p, pp.c);
+    },
+    shopDec: function (el, e) {
+      e.stopPropagation();
+      var p = ctxPerson(), pp = L.byCode(el.dataset.code); if (!p || !pp) return;
+      var u = L.defaultUnit(pp), x = cartFind(p, pp.c, u); if (!x) return;
+      cartSet(p, pp.c, u, L.round2(x.q - stepOf(pp)));
+      shopUpdateRow(p, pp.c);
     },
     shopStep: function (el) { if (sheetCtx && sheetCtx.shop) sheetCtx.shop.step(parseFloat(el.dataset.d)); },
     shopUnit: function (el) { if (sheetCtx && sheetCtx.shop) sheetCtx.shop.unit(el.dataset.u); },

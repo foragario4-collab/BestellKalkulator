@@ -212,6 +212,21 @@ body.shopmode #app{padding-bottom:calc(20px + var(--nb))}
 .cb-r{text-align:right;font-weight:700;font-size:17px;line-height:1.15;font-variant-numeric:tabular-nums}
 .cb-r small{display:block;font-size:12px;font-weight:500;opacity:.8}
 .stepper.big button{width:48px;height:38px}
+.srow{position:relative;padding:11px 16px 10px;background:var(--card)}
+.srow+.srow::before{content:"";position:absolute;top:0;left:16px;right:0;height:.5px;background:var(--sep)}
+.sl1{display:flex;align-items:baseline;gap:12px;margin:-11px -16px 0;padding:11px 16px 0}
+.sl1 .nm{flex:1;min-width:0;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sl1 .nm small{color:var(--sub);font-size:15px}
+.sl1 .pr{flex:none;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
+.sl1 .pr small{font-size:13px;font-weight:400;color:var(--sub)}
+.sl2{display:flex;align-items:center;gap:12px;margin-top:6px;min-height:32px}
+.sl2 .meta{flex:1;min-width:0;font-size:14px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.stc{flex:none;display:flex;justify-content:flex-end;min-width:32px}
+.qstep{display:flex;align-items:center;height:32px;border-radius:16px;background:var(--blue);color:#fff}
+.qstep button{width:36px;height:32px;color:#fff;font-size:20px;font-weight:500;display:flex;align-items:center;justify-content:center}
+.qstep button:active{opacity:.55}
+.qstep span{min-width:24px;text-align:center;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+@keyframes qsIn{from{transform:scale(.7);opacity:0}to{transform:none;opacity:1}}
 .stepper span{min-width:40px;text-align:center;font-size:18px;font-weight:600}
 .spin{animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
