@@ -150,8 +150,18 @@
     var priced = L.priceItems(items);
     var issues = items.filter(function (i) { return OPEN[i.status]; }).length;
     var count = items.filter(function (i) { return i.status === 'ok'; }).length;
-    return { items: items, priced: priced, issues: issues, count: count };
+    var adj = adjSum(p.adj);
+    return { items: items, priced: priced, issues: issues, count: count, adj: adj, end: L.round2(priced.total + adj) };
   }
+  function defShip() { var v = db.settings.shipping; return v != null && !isNaN(v) ? v : 50; }
+  function shipOf(o) { return o.shipping != null && !isNaN(o.shipping) ? o.shipping : defShip(); }
+  function adjSum(list) {
+    var t = 0;
+    (list || []).forEach(function (a) { t += (Number(a.amt) || 0) * (a.sign < 0 ? -1 : 1); });
+    return L.round2(t);
+  }
+  function numIn(v) { var x = parseFloat(String(v).replace(/\s/g, '').replace(',', '.')); return isNaN(x) ? 0 : x; }
+  function numOut(x) { return x ? String(L.round2(x)).replace('.', ',') : ''; }
   function orderCalc(o) {
     var all = [], persons = [], sum = 0, issues = 0;
     o.persons.forEach(function (p) {
@@ -161,7 +171,8 @@
       all = all.concat(c.items);
     });
     var agg = L.priceItems(all);
-    return { persons: persons, agg: agg, sumPersons: L.round2(sum), issues: issues };
+    var ship = shipOf(o), adj = adjSum(o.adj);
+    return { persons: persons, agg: agg, sumPersons: L.round2(sum), issues: issues, ship: ship, adj: adj, end: L.round2(agg.total + ship + adj) };
   }
 
   /* ---------- Navigation ---------- */
@@ -242,7 +253,7 @@
         h += '<div class="row tap" data-act="openOrder" data-id="' + o.id + '">' +
           '<div class="dtile"><b>' + d.getDate() + '</b><span>' + MONS[d.getMonth()] + '</span></div>' +
           '<div class="main"><div class="t">' + esc(o.title || wd(o.date)) + '</div><div class="s">' + esc(sub) + badges + '</div></div>' +
-          '<div class="right"><div class="t">' + usd(c.agg.total) + '</div><div class="s">' + (r ? eurFmt(c.agg.total * r) : '–') + '</div></div>' + CHEV + '</div>';
+          '<div class="right"><div class="t">' + usd(c.end) + '</div><div class="s">' + (r ? eurFmt(c.end * r) : '–') + '</div></div>' + CHEV + '</div>';
       });
       h += '</div></div>';
     });
@@ -261,10 +272,10 @@
 
     // Summe
     h += '<div class="sec" style="margin-top:18px"><div class="card"><div class="total"><div class="grid"><div style="min-width:0">' +
-      '<div class="l">Gesamtbestellung</div><div class="big">' + usd(c.agg.total) + '</div>' +
-      '<div class="eur">≈ ' + (r ? eurFmt(c.agg.total * r) : '– €') + '</div></div>' +
+      '<div class="l">Endsumme</div><div class="big" data-tot="endUsd">' + usd(c.end) + '</div>' +
+      '<div class="eur" data-tot="endEurA">≈ ' + (r ? eurFmt(c.end * r) : '– €') + '</div></div>' +
       '<div style="text-align:right;flex:none"><div class="l">Kurs</div><div style="font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums">' + rateFmt(r) + ' €</div></div></div></div>' +
-      '<div class="row"><div class="main"><div class="t" style="font-size:16px">Kurs für diese Bestellung fixieren</div><div class="s">' +
+      '<div class="row"><div class="main"><div class="t" style="font-size:16px">Kurs fixieren</div><div class="s">' +
       (o.fixRate ? 'Fixiert: 1 $ = ' + rateFmt(o.fixRate) + ' €' : 'Aus: es gilt der aktuelle Kurs') + '</div></div>' +
       '<button class="sw' + (o.fixRate ? ' on' : '') + '" data-act="toggleFix" aria-label="Kurs fixieren"></button></div></div></div>';
 
@@ -294,9 +305,8 @@
         h += '<div class="sumline"><span class="k">Summe der Einzelpreise</span><span class="v">' + usd(c.sumPersons) + '</span></div>';
         h += '<div class="sumline"><span class="k">Ersparnis durch 10+ Preise</span><span class="v green">−' + usd(L.round2(c.sumPersons - c.agg.total)) + '</span></div>';
       }
-      h += '<div class="sumline big"><span class="k">Gesamt</span><span class="v">' + usd(c.agg.total) + '</span></div>';
-      if (r) h += '<div class="sumline"><span class="k">in Euro</span><span class="v">' + eurFmt(c.agg.total * r) + '</span></div>';
       h += '</div>';
+      h += '<div class="sec"><div class="sh">Zwischenrechnung</div>' + adjBlock('order', c.agg.total, c.ship, o.adj, c.end, r) + '</div>';
       if (c.agg.missing.length) h += '<div class="sf orange">Ohne Preis in der Liste: ' + esc(c.agg.missing.join(', ')) + '</div>';
       h += '<div class="btnrow"><button class="btn" data-act="copyOrder">' + ICON_COPY + 'Kopieren</button><button class="btn" data-act="shareOrder">' + ICON_SHARE + 'Teilen</button></div>';
       h += '</div>';
@@ -351,14 +361,44 @@
       c.priced.lines.forEach(function (l) { h += esc(l.formula) + '\n'; });
       h = h.replace(/\n$/, '');
       h += '</div>';
-      h += '<div class="sumline big"><span class="k">Summe</span><span class="v">' + usd(c.priced.total) + '</span></div>';
-      h += '<div class="sumline"><span class="k">in Euro' + (r ? ' (1 $ = ' + rateFmt(r) + ' €)' : '') + '</span><span class="v">' + (r ? eurFmt(c.priced.total * r) : '–') + '</span></div>';
       h += '</div>';
+      h += '<div class="sec" style="margin-top:14px">' + adjBlock('person', c.priced.total, null, p.adj, c.end, r) + '</div>';
       if (c.priced.missing.length) h += '<div class="sf orange">Ohne Preis in der Liste: ' + esc(c.priced.missing.join(', ')) + '</div>';
       h += '<div class="btnrow"><button class="btn" data-act="copyPerson">' + ICON_COPY + 'Kopieren</button><button class="btn" data-act="sharePerson">' + ICON_SHARE + 'Teilen</button></div></div>';
     }
     return h;
   }
+
+  var ICON_X = '<svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M8 12h8" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>';
+  function adjBlock(scope, base, ship, list, end, r) {
+    var h = '<div class="card">';
+    h += '<div class="sumline" style="padding-top:13px"><span class="k">Summe Produkte</span><span class="v">' + usd(base) + '</span></div>';
+    if (ship != null) {
+      h += '<div class="row"><span class="adjsign plus">+</span><div class="main"><div class="t" style="font-size:16px">Versand</div></div>' +
+        '<span class="subc" style="font-size:16px;flex:none">$</span><input class="inp adjamt" data-inp="ship" inputmode="decimal" value="' + esc(numOut(ship)) + '" placeholder="0"><span style="width:20px;flex:none"></span></div>';
+    }
+    (list || []).forEach(function (a) {
+      h += '<div class="row"><button class="adjsign ' + (a.sign < 0 ? 'minus' : 'plus') + '" data-act="adjSign" data-scope="' + scope + '" data-id="' + a.id + '">' + (a.sign < 0 ? '−' : '+') + '</button>' +
+        '<input class="inp" style="font-size:16px" data-inp="adjLabel" data-scope="' + scope + '" data-id="' + a.id + '" value="' + esc(a.label || '') + '" placeholder="' + (a.sign < 0 ? 'Abzug, z. B. Rabatt' : 'Zuschlag, z. B. Zoll') + '">' +
+        '<span class="subc" style="font-size:16px;flex:none">$</span><input class="inp adjamt" data-inp="adjAmt" data-scope="' + scope + '" data-id="' + a.id + '" inputmode="decimal" value="' + esc(numOut(a.amt)) + '" placeholder="0">' +
+        '<button class="red" data-act="adjDel" data-scope="' + scope + '" data-id="' + a.id + '" style="display:flex;flex:none" aria-label="Entfernen">' + ICON_X + '</button></div>';
+    });
+    h += '<div class="row tap" data-act="adjAdd" data-scope="' + scope + '"><div class="main"><div class="t blue" style="font-size:16px">Zuschlag oder Abzug hinzufügen</div></div></div>';
+    h += '<div class="sumline big"><span class="k">Endsumme</span><span class="v" data-tot="endUsdB">' + usd(end) + '</span></div>';
+    h += '<div class="sumline"><span class="k">in Euro' + (r ? ' (1 $ = ' + rateFmt(r) + ' €)' : '') + '</span><span class="v" data-tot="endEur">' + (r ? eurFmt(end * r) : '–') + '</span></div>';
+    return h + '</div>';
+  }
+  function updateTotals() {
+    var t = top(), o = ctxOrder(); if (!o) return;
+    var end, r = curRate(o);
+    if (t.v === 'person') { var p = ctxPerson(); if (!p) return; end = personCalc(p).end; }
+    else end = orderCalc(o).end;
+    document.querySelectorAll('[data-tot="endUsd"],[data-tot="endUsdB"]').forEach(function (e) { e.textContent = usd(end); });
+    document.querySelectorAll('[data-tot="endEur"]').forEach(function (e) { e.textContent = r ? eurFmt(end * r) : '–'; });
+    document.querySelectorAll('[data-tot="endEurA"]').forEach(function (e) { e.textContent = '≈ ' + (r ? eurFmt(end * r) : '– €'); });
+  }
+  function adjList(scope) { var tg = scope === 'person' ? ctxPerson() : ctxOrder(); if (!tg) return null; tg.adj = tg.adj || []; return tg.adj; }
+  function findAdj(scope, id) { var l = adjList(scope) || []; for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
 
   function itemRow(it) {
     var key = esc(L.lineKey(it.line));
@@ -490,7 +530,10 @@
     h += '<div class="sec" style="margin-top:18px"><div class="sh">Wechselkurs Dollar → Euro</div>' + rateCard().replace('class="rate tap"', 'class="rate tap" style="margin-top:0"') + '</div>';
     h += '<div class="sec"><div class="card"><div class="row"><div class="main"><div class="t">Eigener Kurs</div><div class="s">Leer lassen = Live-Kurs</div></div>' +
       '<input class="inp" data-inp="manualRate" inputmode="decimal" placeholder="z. B. 0,92" value="' + (db.settings.manual ? esc(String(db.settings.manual).replace('.', ',')) : '') + '" style="text-align:right;width:110px;flex:none"></div></div>' +
-      '<div class="sf">Der Live-Kurs ist der offizielle Tageskurs der Europäischen Zentralbank. Er wird beim Öffnen der App und alle 10 Minuten neu geladen. Ohne Internet gilt der zuletzt geladene Kurs.</div></div>';
+      '<div class="sf">Der Live-Kurs ist der offizielle Tageskurs der Europäischen Zentralbank. Er wird beim Öffnen der App und alle 10 Minuten neu geladen. Ohne Internet gilt der zuletzt geladene Kurs.</div></div>' +
+      '<div class="sec"><div class="sh">Versand</div><div class="card"><div class="row"><div class="main"><div class="t">Versand pro Bestellung</div><div class="s">Für neue Bestellungen</div></div>' +
+      '<span class="subc" style="font-size:17px;flex:none">$</span><input class="inp" data-inp="defShip" inputmode="decimal" value="' + esc(numOut(defShip())) + '" placeholder="0" style="text-align:right;width:56px;flex:none"></div></div>' +
+      '<div class="sf">In jeder Bestellung kannst du den Versand unter „Zwischenrechnung“ noch einzeln ändern.</div></div>';
     h += '<div class="sec"><div class="sh">Daten</div><div class="card">' +
       '<div class="row tap" data-act="exportData"><div class="main"><div class="t blue">Backup teilen</div><div class="s">Alle Bestellungen als Text sichern</div></div></div>' +
       '<div class="row tap" data-act="importData"><div class="main"><div class="t blue">Backup wiederherstellen</div><div class="s">Gesicherten Text einfügen</div></div></div>' +
@@ -511,14 +554,35 @@
 
   /* ---------- Texte zum Kopieren ---------- */
   /* Kurzform: "RT10 = 2kit $120" – eine Zeile pro Code, gleiche Codes zusammengezählt */
-  function shortUnit(u) { return u === 'kit' ? 'kit' : u === 'bottle' ? 'bottle' : u === 'vial' ? 'vial' : u === 'g' ? 'g' : (u || ''); }
-  function shortLines(lines) {
-    return lines.map(function (l) {
-      return l.p.c + ' = ' + L.fmtQ(l.qty) + shortUnit(l.unit) + ' ' + (l.total != null ? usd(l.total) : 'kein Preis');
-    }).join('\n');
+  function plainQ(q) { return String(L.round2(q)); }
+  function plainUsd(x) { var r = L.round2(Math.abs(x)); return (x < 0 ? '-' : '') + '$' + (r % 1 === 0 ? String(r) : r.toFixed(2)); }
+  function qtyUnit(l) {
+    var q = plainQ(l.qty);
+    if (l.unit === 'kit') return q + 'kit';
+    if (l.unit === 'bottle') return q + (l.qty === 1 ? ' bottle' : ' bottles');
+    if (l.unit === 'vial') return q + (l.qty === 1 ? ' vial' : ' vials');
+    if (l.unit === 'g') return q + 'g';
+    return q + ' ' + l.unit;
   }
-  function orderText(o) { return shortLines(orderCalc(o).agg.lines); }
-  function personText(o, p) { return shortLines(personCalc(p).priced.lines); }
+  function shortLines(lines) {
+    return lines.map(function (l) { return l.p.c + ' = ' + qtyUnit(l) + ' ' + (l.total != null ? plainUsd(l.total) : 'no price'); }).join('\n');
+  }
+  function adjLines(list) {
+    return (list || []).filter(function (a) { return Number(a.amt); }).map(function (a) {
+      return (a.label || (a.sign < 0 ? 'Discount' : 'Extra')) + ':' + plainUsd((a.sign < 0 ? -1 : 1) * Number(a.amt));
+    });
+  }
+  function orderText(o) {
+    var c = orderCalc(o), t = shortLines(c.agg.lines);
+    if (c.ship) t += '\nShipping:' + plainUsd(c.ship);
+    adjLines(o.adj).forEach(function (x) { t += '\n' + x; });
+    return t + '\nTotal: ' + plainUsd(c.end);
+  }
+  function personText(o, p) {
+    var c = personCalc(p), t = shortLines(c.priced.lines), extra = adjLines(p.adj);
+    if (extra.length) { extra.forEach(function (x) { t += '\n' + x; }); t += '\nTotal: ' + plainUsd(c.end); }
+    return t;
+  }
 
   /* ---------- Sheets ---------- */
   var sheetOpen = false, sheetCtx = null;
@@ -555,7 +619,7 @@
       var d = el.querySelector('#f_date').value || todayIso();
       var ti = el.querySelector('#f_title').value.trim();
       if (isNew) {
-        var no = { id: uid(), date: d, title: ti, tracking: '', fixRate: null, persons: [], created: Date.now() };
+        var no = { id: uid(), date: d, title: ti, tracking: '', fixRate: null, persons: [], adj: [], shipping: defShip(), created: Date.now() };
         db.orders.push(no); save(); closeSheet();
         push({ v: 'order', id: no.id });
       } else { o.date = d; o.title = ti; save(); closeSheet(); render(true); }
@@ -776,6 +840,22 @@
       p.ov[key] = { c: np.c, q: q, u: L.defaultUnit(np, it && it.unit === 'vial' ? 'vial' : null) };
       save(); refreshPerson();
     },
+    adjAdd: function (el) {
+      var l = adjList(el.dataset.scope); if (!l) return;
+      l.push({ id: uid(), label: '', amt: 0, sign: 1 }); save(); render(true);
+      setTimeout(function () { var ins = document.querySelectorAll('[data-inp="adjLabel"][data-scope="' + el.dataset.scope + '"]'); if (ins.length) ins[ins.length - 1].focus(); }, 50);
+    },
+    adjSign: function (el) {
+      var a = findAdj(el.dataset.scope, el.dataset.id); if (!a) return;
+      a.sign = a.sign < 0 ? 1 : -1; save();
+      el.textContent = a.sign < 0 ? '−' : '+'; el.classList.toggle('minus', a.sign < 0); el.classList.toggle('plus', a.sign >= 0);
+      updateTotals();
+    },
+    adjDel: function (el) {
+      var l = adjList(el.dataset.scope); if (!l) return;
+      for (var i = 0; i < l.length; i++) if (l[i].id === el.dataset.id) { l.splice(i, 1); break; }
+      save(); render(true);
+    },
     pickQty: function (el, e) {
       e.stopPropagation();
       var p = ctxPerson(), np = L.byCode(el.dataset.code);
@@ -820,6 +900,15 @@
       var pb = document.querySelector('[data-act="pasteTracking"][data-scope="' + el.dataset.scope + '"]');
       if (pb) pb.style.display = el.value.trim() ? 'none' : '';
       if (pb && !el.value.trim()) { pb.textContent = 'Einfügen'; pb.style.cssText = 'font-size:15px;font-weight:600;flex:none'; }
+    } else if (k === 'ship') {
+      var o2 = ctxOrder(); if (!o2) return;
+      o2.shipping = numIn(el.value); save(true); updateTotals();
+    } else if (k === 'adjLabel' || k === 'adjAmt') {
+      var a = findAdj(el.dataset.scope, el.dataset.id); if (!a) return;
+      if (k === 'adjLabel') a.label = el.value; else a.amt = Math.abs(numIn(el.value));
+      save(true); updateTotals();
+    } else if (k === 'defShip') {
+      db.settings.shipping = el.value.trim() === '' ? 50 : numIn(el.value); save(true);
     } else if (k === 'priceQ') {
       state.priceQ = el.value;
       clearTimeout(inpT); inpT = setTimeout(function () { document.getElementById('plist').innerHTML = priceList(); }, 120);
