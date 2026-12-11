@@ -308,7 +308,18 @@
     if (!(res.qty > 0)) res.qty = 1;
     res.qty = Math.round(res.qty * 100) / 100;
 
+    var codeTyped = null;
     var finish = function (p) {
+      // Vials oder Cartridge? Wenn beides existiert und nichts dazu im Text steht: nachfragen
+      var twin = formTwin(p);
+      var explicit = hint === 'cart' || unitHint === 'vial' || /\b(vials?|fläschchen|flaeschchen|ampullen?)\b/.test(raw.toLowerCase()) ||
+        (codeTyped && codeTyped.s === 'pep');
+      if (twin && !explicit) {
+        var vialP = p.s === 'pep' ? p : twin, cartP = p.s === 'cart' ? p : twin;
+        res.code = null; res.status = 'askform'; res.alts = [vialP.c, cartP.c];
+        res.unit = 'kit';
+        return res;
+      }
       res.code = p.c;
       res.status = 'ok';
       if (p.s === 'raw') { res.unit = 'g'; res.qty = res.grams || (res._q ? res.qty * 100 : 100); }
@@ -318,6 +329,7 @@
 
     if (codeP) {
       // Wurde zusätzlich eine andere Dosis genannt, als der Code hat? Code gewinnt.
+      codeTyped = codeP;
       return finish(codeP);
     }
 
@@ -352,6 +364,7 @@
       if (!match.length) match = wide.filter(function (p) { return doseEq(p, res.dose); }).slice(0, 4);
       if (match.length) {
         finish(match[0]);
+        if (res.status === 'askform') return res;
         res.alts = uniq(match.slice(1).concat(wide.filter(function (p) { return doseEq(p, res.dose) && p !== match[0]; }))).slice(0, 3).map(function (p) { return p.c; });
         return res;
       }
@@ -362,12 +375,26 @@
     var group = pool.filter(function (p) { return p.base === pool[0].base && p.s === pool[0].s; });
     if (group.length === 1 || pool[0].s === 'raw') {
       finish(pool[0]);
+      if (res.status === 'askform') return res;
       res.alts = uniq(pool.slice(1)).slice(0, 4).map(function (p) { return p.c; });
       return res;
     }
     res.status = 'needdose';
     res.alts = group.map(function (p) { return p.c; });
     return res;
+  }
+
+  // Gegenstück Vials <-> Cartridge (gleicher Wirkstoff, gleiche Dosis)
+  function formTwin(p) {
+    if (!p || (p.s !== 'pep' && p.s !== 'cart')) return null;
+    var base = p.s === 'cart' ? p.n.replace(/\s*Cartridge$/i, '') : p.n;
+    for (var i = 0; i < PRODUCTS.length; i++) {
+      var q = PRODUCTS[i];
+      if (q === p || q.s === p.s || (q.s !== 'pep' && q.s !== 'cart')) continue;
+      var qb = q.s === 'cart' ? q.n.replace(/\s*Cartridge$/i, '') : q.n;
+      if (qb === base && q.dv && p.dv && Math.abs(q.dv.v - p.dv.v) < 1e-9 && q.dv.u === p.dv.u) return q;
+    }
+    return null;
   }
 
   function uniq(arr) { var seen = {}; return arr.filter(function (p) { if (seen[p.c]) return false; seen[p.c] = 1; return true; }); }

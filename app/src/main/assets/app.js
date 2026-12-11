@@ -147,7 +147,7 @@
   function personCalc(p) {
     var items = L.parseText(p.text || '', p.ov);
     var priced = L.priceItems(items);
-    var issues = items.filter(function (i) { return i.status === 'unknown' || i.status === 'nodose' || i.status === 'needdose'; }).length;
+    var issues = items.filter(function (i) { return i.status === 'unknown' || i.status === 'nodose' || i.status === 'needdose' || i.status === 'askform'; }).length;
     var count = items.filter(function (i) { return i.status === 'ok'; }).length;
     return { items: items, priced: priced, issues: issues, count: count };
   }
@@ -371,8 +371,9 @@
     if (it.status === 'ok') {
       var p = L.byCode(it.code);
       var h = '<div class="it tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code">' + esc(p.c) + '</span>' +
-        '<div class="nm">' + esc(p.n) + ' <small>' + esc(p.d ? p.d + ' · ' : '') + esc(p.k || '') + '</small></div>' +
-        '<div class="q">' + esc(L.fmtQ(it.qty) + ' ' + L.unitLabel(it.unit, it.qty)) + '</div></div>' + orig;
+        '<div class="nm">' + esc(p.n.replace(/\s*Cartridge$/i, '')) + ' <small>' + esc(p.s === 'cart' ? p.d : (p.d ? p.d + ' · ' : '') + (p.k || '')) + '</small></div>' +
+        '<div class="q">' + esc(L.fmtQ(it.qty) + ' ' + L.unitLabel(it.unit, it.qty)) + '</div></div>' +
+        (p.s === 'cart' ? '<div style="display:flex;align-items:center;gap:6px;margin-top:4px;min-width:0"><span class="pill tr" style="flex:none;padding:2px 7px;font-size:11px">Cartridge</span>' + orig.replace('class="orig"', 'class="orig" style="margin-top:0;min-width:0"') + '</div>' : orig);
       if (it.alts && it.alts.length && !it.manual) {
         h += '<div class="chips"><span class="flabel" style="margin:0;align-self:center">Oder:</span>';
         it.alts.forEach(function (c) {
@@ -382,6 +383,16 @@
         h += '</div>';
       }
       return h + '</div>';
+    }
+    if (it.status === 'askform') {
+      var vp = L.byCode(it.alts[0]), cp = L.byCode(it.alts[1]);
+      return '<div class="it tap" data-act="editItem" data-key="' + key + '"><div class="top"><span class="code q">?</span><div class="nm">' +
+        esc(vp.n) + ' <small>' + esc(vp.d) + '</small></div>' +
+        '<div class="q">' + esc(L.fmtQ(it.qty)) + '×</div></div>' + orig +
+        '<div class="flabel" style="font-weight:600;font-size:13px;color:var(--orange)">Vials oder Cartridge?</div><div class="chips" style="margin-top:6px">' +
+        '<button class="chip warn" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(vp.c) + '">Vials · ' + esc(vp.c) + ' ' + usd(vp.p[0]) + '</button>' +
+        '<button class="chip warn" data-act="pickAlt" data-key="' + key + '" data-code="' + esc(cp.c) + '">Cartridge · ' + esc(cp.c) + ' ' + usd(cp.p[0]) + '</button>' +
+        '</div></div>';
     }
     if (it.status === 'needdose' || it.status === 'nodose') {
       var first = L.byCode(it.alts[0]);
