@@ -736,19 +736,33 @@
     var h = '';
     groups.forEach(function (g, gi) {
       var hd = colHeads(g.s);
-      h += '<div class="sec" style="margin-top:' + (gi ? 22 : 16) + 'px">' + (q ? '<div class="sh">' + esc(L.SEC_LABEL[g.s]) + '</div>' : '') + '<div class="card">';
-      h += '<div class="srow head"><div class="sn">Produkt</div><div class="sp">' + hd[0] + '</div><div class="sp2">' + hd[1] + '</div><div class="stc">Menge</div></div>';
-      g.items.forEach(function (x) {
-        var v = colVals(x);
-        h += '<div class="srow">' +
-          '<div class="sn tap" data-act="shopProduct" data-code="' + esc(x.c) + '"><div class="t">' + esc(x.n.replace(/\s*Cartridge$/i, '')) + '</div><div class="d">' + esc([x.d, x.s === 'cart' ? 'Cartridge' : ''].filter(Boolean).join(' · ') || x.c) + '</div></div>' +
-          '<div class="sp">' + (v[0] != null ? usd(v[0]) : '–') + '</div>' +
-          '<div class="sp2">' + (v[1] != null ? usd(v[1]) : '') + '</div>' +
-          '<div class="stc" data-stc="' + esc(x.c) + '">' + shopStepper(p, x) + '</div></div>';
+      h += '<div class="sec" style="margin-top:' + (gi ? 26 : 16) + 'px">' + (q ? '<div class="sh">' + esc(L.SEC_LABEL[g.s]) + '</div>' : '');
+      byName(g.items).forEach(function (grp) {
+        h += '<div class="gcard"><div class="ghead"><div class="gn">' + esc(grp.name) + '</div>' +
+          '<div class="sp lab">' + hd[0] + '</div><div class="sp2 lab">' + hd[1] + '</div><div class="stc lab">Menge</div></div>';
+        grp.items.forEach(function (x) {
+          var v = colVals(x);
+          h += '<div class="srow">' +
+            '<div class="sn tap" data-act="shopProduct" data-code="' + esc(x.c) + '"><div class="t">' + esc(x.d || x.c) + '</div><div class="d">' + esc(x.c + (x.k ? ' · ' + x.k : '')) + '</div></div>' +
+            '<div class="sp">' + (v[0] != null ? usd(v[0]) : '–') + '</div>' +
+            '<div class="sp2">' + (v[1] != null ? usd(v[1]) : '') + '</div>' +
+            '<div class="stc" data-stc="' + esc(x.c) + '">' + shopStepper(p, x) + '</div></div>';
+        });
+        h += '</div>';
       });
-      h += '</div></div>';
+      h += '</div>';
     });
     return h + '<div style="height:96px"></div>';
+  }
+  // Produkte nach Wirkstoff gruppieren (Reihenfolge bleibt)
+  function byName(list) {
+    var map = {}, out = [];
+    list.forEach(function (x) {
+      var k = x.n;
+      if (!map[k]) { map[k] = { name: x.n, items: [] }; out.push(map[k]); }
+      map[k].items.push(x);
+    });
+    return out;
   }
   function shopUpdateRow(p, code) {
     var x = L.byCode(code);
@@ -864,30 +878,31 @@
   function priceList() {
     var list = L.search(state.priceQ, state.priceSec);
     if (!list.length) return '<div class="empty" style="padding-top:40px"><b>Nichts gefunden</b>Versuche es mit dem Code oder einem Teil des Namens.</div>';
-    var h = '', cur = null, max = 400;
-    var bySec = !state.priceQ;
-    list.slice(0, max).forEach(function (p) {
-      if (bySec && p.s !== cur) {
-        if (cur !== null) h += '</div></div>';
-        cur = p.s;
-        h += '<div class="sec" style="margin-top:18px"><div class="sh">' + L.SEC_LABEL[p.s] + '</div><div class="card">';
-      } else if (!bySec && cur === null) { cur = 'x'; h += '<div class="sec" style="margin-top:18px"><div class="card">'; }
-      h += priceRow(p);
+    var secs = {}, order = [];
+    list.slice(0, 400).forEach(function (p) { if (!secs[p.s]) { secs[p.s] = []; order.push(p.s); } secs[p.s].push(p); });
+    if (state.priceQ) order.sort(function (a, b) { return L.SEC_ORDER[a] - L.SEC_ORDER[b]; });
+    var h = '';
+    order.forEach(function (sk, si) {
+      var hd = colHeads(sk);
+      h += '<div class="sec" style="margin-top:' + (si ? 30 : 18) + 'px"><div class="sh">' + L.SEC_LABEL[sk] + '</div>';
+      byName(secs[sk]).forEach(function (grp) {
+        h += '<div class="gcard"><div class="ghead"><div class="gn">' + esc(grp.name) + '</div><div class="sp lab">' + hd[0] + '</div><div class="sp2 lab" style="width:52px">' + hd[1] + '</div></div>';
+        grp.items.forEach(function (p) { h += priceRow(p); });
+        h += '</div>';
+      });
+      h += '</div>';
     });
-    if (cur !== null) h += '</div></div>';
     h += '<div class="spacer"></div>';
     return h;
   }
   function priceRow(p) {
-    var right;
-    if (p.s === 'raw') right = '<div class="t">' + (p.p[0] != null ? usd(p.p[0]) : '–') + '</div><div class="s">100 g</div>';
-    else if (p.s === 'oil') right = '<div class="t">' + (p.p[1] != null ? usd(p.p[1]) : '–') + '</div><div class="s">' + (p.p[0] != null ? 'Vial ' + usd(p.p[0]) : 'Kit') + '</div>';
-    else if (p.s === 'cart') right = '<div class="t">' + usd(p.p[0]) + '</div><div class="s">Kit</div>';
-    else right = '<div class="t">' + (p.p[0] != null ? usd(p.p[0]) : '–') + '</div><div class="s">' + (p.p[1] != null && p.p[1] !== p.p[0] ? '10+ ' + usd(p.p[1]) : (p.s === 'oral' ? 'Bottle' : 'Kit')) + '</div>';
-    return '<div class="row tap" data-act="priceDetail" data-code="' + esc(p.c) + '">' +
-      '<div class="main"><div class="t">' + esc(p.n) + (p.d ? ' <span class="subc" style="font-size:15px">' + esc(p.d) + '</span>' : '') + '</div><div class="s">' + esc(p.c) + (p.k ? ' · ' + esc(p.k) : '') + '</div></div>' +
-      '<div class="right">' + right + '</div></div>';
+    var v = colVals(p);
+    return '<div class="srow tap" data-act="priceDetail" data-code="' + esc(p.c) + '">' +
+      '<div class="sn"><div class="t">' + esc(p.d || p.c) + '</div><div class="d">' + esc(p.c + (p.k ? ' · ' + p.k : '')) + '</div></div>' +
+      '<div class="sp">' + (v[0] != null ? usd(v[0]) : '–') + '</div>' +
+      '<div class="sp2" style="width:52px">' + (v[1] != null ? usd(v[1]) : '') + '</div></div>';
   }
+
 
 
   /* Einstellungen */
