@@ -203,7 +203,7 @@
     var s = ' ' + raw.toLowerCase() + ' ';
     s = s.replace(/[×✕✖]/g, 'x').replace(/(\d),(\d)/g, '$1.$2').replace(/µg|μg/g, 'mcg')
       .replace(/i\.\s?e\./g, 'iu').replace(/\$\s*\d+(\.\d+)?/g, ' ').replace(/\d+(\.\d+)?\s*(\$|usd|€|eur|euro)/g, ' ')
-      .replace(/\*\s*\d+\s*vials?/g, ' ').replace(/(\s|^)(à|á|@|je|preis|price|=\s*\$?)\s*\d+(\.\d+)?(?=\s|$)/g, ' ')
+      .replace(/\*\s*\d+\s*vials?/g, ' ').replace(/(\s|^)(à|á|@|preis|price)\s*\d+(\.\d+)?(?=\s|$)/g, ' ').replace(/=/g, ' ')
       .replace(/x\s*\d+\s*(tablets?|tabletten|tabs?|capsules?|caps|kapseln)/g, ' ')
       .replace(/[（(）)\[\]:=!?"'„“]/g, ' ');
     s = collapse(s).replace(/5\s+amino/g, '5amino');

@@ -272,7 +272,7 @@
 
     // Summe
     h += '<div class="sec" style="margin-top:18px"><div class="card"><div class="total"><div class="grid"><div style="min-width:0">' +
-      '<div class="l">Endsumme</div><div class="big" data-tot="endUsd">' + usd(c.end) + '</div>' +
+      '<div class="l">Total</div><div class="big" data-tot="endUsd">' + usd(c.end) + '</div>' +
       '<div class="eur" data-tot="endEurA">≈ ' + (r ? eurFmt(c.end * r) : '– €') + '</div></div>' +
       '<div style="text-align:right;flex:none"><div class="l">Kurs</div><div style="font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums">' + rateFmt(r) + ' €</div></div></div></div>' +
       '<div class="row"><div class="main"><div class="t" style="font-size:16px">Kurs fixieren</div><div class="s">' +
@@ -293,23 +293,12 @@
     h += '<div class="row tap" data-act="addPerson"><div class="main"><div class="t blue">Person hinzufügen</div></div></div>';
     h += '</div></div>';
 
-    // Gesamtliste
+    // Gesamtbestellung (so wie sie kopiert wird)
     if (c.agg.lines.length) {
-      h += '<div class="sec"><div class="sh">Gesamtliste für den Lieferanten</div><div class="card">';
-      c.agg.lines.forEach(function (l) {
-        h += '<div class="it"><div class="top"><span class="code">' + esc(l.p.c) + '</span><div class="nm">' + esc(l.p.n) + ' <small>' + esc(l.p.d) + '</small></div>' +
-          '<div class="q">' + esc(L.fmtQ(l.qty) + ' ' + L.unitLabel(l.unit, l.qty)) + '</div></div>' +
-          '<div class="orig" style="font-variant-numeric:tabular-nums">' + esc(l.formula) + (l.tier10 ? ' ✓' : '') + '</div></div>';
-      });
-      if (c.sumPersons - c.agg.total > 0.005) {
-        h += '<div class="sumline"><span class="k">Summe der Einzelpreise</span><span class="v">' + usd(c.sumPersons) + '</span></div>';
-        h += '<div class="sumline"><span class="k">Ersparnis durch 10+ Preise</span><span class="v green">−' + usd(L.round2(c.sumPersons - c.agg.total)) + '</span></div>';
-      }
-      h += '</div>';
-      h += '<div class="sec"><div class="sh">Zwischenrechnung</div>' + adjBlock('order', c.agg.total, c.ship, o.adj, c.end, r) + '</div>';
+      var save10 = L.round2(c.sumPersons - c.agg.total);
+      h += summaryBlock('order', 'Alles zusammen', c.agg.lines, c.agg.total, c.ship, o.adj, c.end, r, save10 > 0.005 ? save10 : 0);
       if (c.agg.missing.length) h += '<div class="sf orange">Ohne Preis in der Liste: ' + esc(c.agg.missing.join(', ')) + '</div>';
       h += '<div class="btnrow"><button class="btn" data-act="copyOrder">' + ICON_COPY + 'Kopieren</button><button class="btn" data-act="shareOrder">' + ICON_SHARE + 'Teilen</button></div>';
-      h += '</div>';
     }
 
     // Sendung
@@ -355,39 +344,76 @@
     c.items.forEach(function (it) { h += itemRow(it); });
     h += '</div><div class="sf">Tippe auf eine Zeile, um das Produkt, die Menge oder die Einheit zu ändern.</div></div>';
 
-    // Rechnung
+    // Summe (so wie sie kopiert wird)
     if (c.priced.lines.length) {
-      h += '<div class="sec"><div class="sh">Rechnung</div><div class="card"><div class="formula">';
-      c.priced.lines.forEach(function (l) { h += esc(l.formula) + '\n'; });
-      h = h.replace(/\n$/, '');
-      h += '</div>';
-      h += '</div>';
-      h += '<div class="sec" style="margin-top:14px">' + adjBlock('person', c.priced.total, null, p.adj, c.end, r) + '</div>';
+      h += summaryBlock('person', 'Summe', c.priced.lines, c.priced.total, null, p.adj, c.end, r, 0);
       if (c.priced.missing.length) h += '<div class="sf orange">Ohne Preis in der Liste: ' + esc(c.priced.missing.join(', ')) + '</div>';
-      h += '<div class="btnrow"><button class="btn" data-act="copyPerson">' + ICON_COPY + 'Kopieren</button><button class="btn" data-act="sharePerson">' + ICON_SHARE + 'Teilen</button></div></div>';
+      h += '<div class="btnrow"><button class="btn" data-act="copyPerson">' + ICON_COPY + 'Kopieren</button><button class="btn" data-act="sharePerson">' + ICON_SHARE + 'Teilen</button></div>';
     }
     return h;
   }
 
   var ICON_X = '<svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M8 12h8" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>';
-  function adjBlock(scope, base, ship, list, end, r) {
-    var h = '<div class="card">';
-    h += '<div class="sumline" style="padding-top:13px"><span class="k">Summe Produkte</span><span class="v">' + usd(base) + '</span></div>';
-    if (ship != null) {
-      h += '<div class="row"><span class="adjsign plus">+</span><div class="main"><div class="t" style="font-size:16px">Versand</div></div>' +
-        '<span class="subc" style="font-size:16px;flex:none">$</span><input class="inp adjamt" data-inp="ship" inputmode="decimal" value="' + esc(numOut(ship)) + '" placeholder="0"><span style="width:20px;flex:none"></span></div>';
+  function summaryBlock(scope, title, lines, base, ship, list, end, r, saved) {
+    var h = '<div class="sec"><div class="sh"><span>' + esc(title) + '</span>' +
+      '<button class="plusbtn" data-act="adjNew" data-scope="' + scope + '" aria-label="Plus oder Minus hinzufügen">' + ICON_PLUS + '</button></div><div class="card">';
+    h += '<div class="formula">' + esc(shortLines(lines)) + '</div>';
+    h += '<div class="sumline"><span class="k">Summe Produkte</span><span class="v">' + usd(base) + '</span></div>';
+    if (saved) h += '<div class="sumline"><span class="k">davon gespart durch 10+ Preise</span><span class="v green">' + usd(saved) + '</span></div>';
+    if (ship != null && ship) {
+      h += '<div class="sumline tap" data-act="adjEdit" data-scope="' + scope + '" data-id="__ship"><span class="k" style="color:var(--text)"><span class="green">+</span> Shipping</span><span class="v">' + usd(ship) + '</span></div>';
     }
     (list || []).forEach(function (a) {
-      h += '<div class="row"><button class="adjsign ' + (a.sign < 0 ? 'minus' : 'plus') + '" data-act="adjSign" data-scope="' + scope + '" data-id="' + a.id + '">' + (a.sign < 0 ? '−' : '+') + '</button>' +
-        '<input class="inp" style="font-size:16px" data-inp="adjLabel" data-scope="' + scope + '" data-id="' + a.id + '" value="' + esc(a.label || '') + '" placeholder="' + (a.sign < 0 ? 'Abzug, z. B. Rabatt' : 'Zuschlag, z. B. Zoll') + '">' +
-        '<span class="subc" style="font-size:16px;flex:none">$</span><input class="inp adjamt" data-inp="adjAmt" data-scope="' + scope + '" data-id="' + a.id + '" inputmode="decimal" value="' + esc(numOut(a.amt)) + '" placeholder="0">' +
-        '<button class="red" data-act="adjDel" data-scope="' + scope + '" data-id="' + a.id + '" style="display:flex;flex:none" aria-label="Entfernen">' + ICON_X + '</button></div>';
+      if (!Number(a.amt)) return;
+      var neg = a.sign < 0;
+      h += '<div class="sumline tap" data-act="adjEdit" data-scope="' + scope + '" data-id="' + a.id + '"><span class="k" style="color:var(--text)"><span class="' + (neg ? 'red' : 'green') + '">' + (neg ? '−' : '+') + '</span> ' + esc(a.label || (neg ? 'Abzug' : 'Zuschlag')) + '</span><span class="v">' + (neg ? '−' : '') + usd(Number(a.amt)) + '</span></div>';
     });
-    h += '<div class="row tap" data-act="adjAdd" data-scope="' + scope + '"><div class="main"><div class="t blue" style="font-size:16px">Zuschlag oder Abzug hinzufügen</div></div></div>';
-    h += '<div class="sumline big"><span class="k">Endsumme</span><span class="v" data-tot="endUsdB">' + usd(end) + '</span></div>';
-    h += '<div class="sumline"><span class="k">in Euro' + (r ? ' (1 $ = ' + rateFmt(r) + ' €)' : '') + '</span><span class="v" data-tot="endEur">' + (r ? eurFmt(end * r) : '–') + '</span></div>';
-    return h + '</div>';
+    h += '<div class="sumline big"><span class="k">Total</span><span class="v">' + usd(end) + '</span></div>';
+    h += '<div class="sumline"><span class="k">in Euro' + (r ? ' (1 $ = ' + rateFmt(r) + ' €)' : '') + '</span><span class="v">' + (r ? eurFmt(end * r) : '–') + '</span></div>';
+    return h + '</div></div>';
   }
+
+  function adjSheet(scope, id) {
+    var isShip = id === '__ship';
+    var tg = scope === 'person' ? ctxPerson() : ctxOrder(); if (!tg) return;
+    tg.adj = tg.adj || [];
+    var a = null;
+    if (!isShip && id) for (var i = 0; i < tg.adj.length; i++) if (tg.adj[i].id === id) a = tg.adj[i];
+    var st = { sign: a ? a.sign : 1 };
+    var body = '<div class="sec" style="margin-top:10px">' +
+      (isShip ? '' : '<div style="margin:0 16px 12px"><div class="segc"><button data-act="adjSet" data-s="1" class="' + (st.sign >= 0 ? 'on' : '') + '">+ Plus</button><button data-act="adjSet" data-s="-1" class="' + (st.sign < 0 ? 'on' : '') + '">− Minus</button></div></div>') +
+      '<div class="card">' +
+      (isShip ? '<div class="row"><div class="main"><div class="t">Shipping</div></div></div>' :
+        '<div class="row"><input class="inp" id="f_aname" placeholder="Name, z. B. Zoll oder Rabatt" value="' + esc(a ? a.label : '') + '" autocomplete="off"></div>') +
+      '<div class="row"><div class="main"><div class="t">Preis</div></div><span class="subc" style="font-size:17px;flex:none">$</span>' +
+      '<input class="inp" id="f_aamt" inputmode="decimal" placeholder="0" value="' + esc(isShip ? numOut(shipOf(tg)) : (a ? numOut(a.amt) : '')) + '" style="text-align:right;width:110px;flex:none"></div>' +
+      '</div></div>' +
+      ((a || isShip) ? '<div class="btnrow" style="margin-top:20px"><button class="btn danger" data-act="adjRemove">Entfernen</button></div>' : '');
+    openSheet(isShip ? 'Shipping' : (a ? 'Bearbeiten' : 'Neu'), body, a || isShip ? 'Fertig' : 'Hinzufügen', function (el) {
+      var amt = Math.abs(numIn(el.querySelector('#f_aamt').value));
+      if (isShip) { tg.shipping = amt; }
+      else {
+        var nm = el.querySelector('#f_aname').value.trim();
+        if (!amt) { toast('Bitte einen Preis eingeben'); return; }
+        if (a) { a.label = nm; a.amt = amt; a.sign = st.sign; }
+        else tg.adj.push({ id: uid(), label: nm, amt: amt, sign: st.sign });
+      }
+      save(); closeSheet(); render(true);
+    }, function (el) { var f = el.querySelector(isShip ? '#f_aamt' : '#f_aname'); if (f && !a && !isShip) f.focus(); });
+    sheetCtx.adj = {
+      set: function (sg, btn) {
+        st.sign = sg;
+        btn.parentNode.querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b === btn); });
+        var n = document.getElementById('f_aname'); if (n) n.placeholder = sg < 0 ? 'Name, z. B. Rabatt' : 'Name, z. B. Zoll';
+      },
+      remove: function () {
+        if (isShip) tg.shipping = 0;
+        else tg.adj = tg.adj.filter(function (x) { return x !== a; });
+        save(); closeSheet(); render(true);
+      }
+    };
+  }
+
   function updateTotals() {
     var t = top(), o = ctxOrder(); if (!o) return;
     var end, r = curRate(o);
@@ -533,7 +559,7 @@
       '<div class="sf">Der Live-Kurs ist der offizielle Tageskurs der Europäischen Zentralbank. Er wird beim Öffnen der App und alle 10 Minuten neu geladen. Ohne Internet gilt der zuletzt geladene Kurs.</div></div>' +
       '<div class="sec"><div class="sh">Versand</div><div class="card"><div class="row"><div class="main"><div class="t">Versand pro Bestellung</div><div class="s">Für neue Bestellungen</div></div>' +
       '<span class="subc" style="font-size:17px;flex:none">$</span><input class="inp" data-inp="defShip" inputmode="decimal" value="' + esc(numOut(defShip())) + '" placeholder="0" style="text-align:right;width:56px;flex:none"></div></div>' +
-      '<div class="sf">In jeder Bestellung kannst du den Versand unter „Zwischenrechnung“ noch einzeln ändern.</div></div>';
+      '<div class="sf">In jeder Bestellung kannst du Shipping antippen und einzeln ändern.</div></div>';
     h += '<div class="sec"><div class="sh">Daten</div><div class="card">' +
       '<div class="row tap" data-act="exportData"><div class="main"><div class="t blue">Backup teilen</div><div class="s">Alle Bestellungen als Text sichern</div></div></div>' +
       '<div class="row tap" data-act="importData"><div class="main"><div class="t blue">Backup wiederherstellen</div><div class="s">Gesicherten Text einfügen</div></div></div>' +
@@ -840,22 +866,10 @@
       p.ov[key] = { c: np.c, q: q, u: L.defaultUnit(np, it && it.unit === 'vial' ? 'vial' : null) };
       save(); refreshPerson();
     },
-    adjAdd: function (el) {
-      var l = adjList(el.dataset.scope); if (!l) return;
-      l.push({ id: uid(), label: '', amt: 0, sign: 1 }); save(); render(true);
-      setTimeout(function () { var ins = document.querySelectorAll('[data-inp="adjLabel"][data-scope="' + el.dataset.scope + '"]'); if (ins.length) ins[ins.length - 1].focus(); }, 50);
-    },
-    adjSign: function (el) {
-      var a = findAdj(el.dataset.scope, el.dataset.id); if (!a) return;
-      a.sign = a.sign < 0 ? 1 : -1; save();
-      el.textContent = a.sign < 0 ? '−' : '+'; el.classList.toggle('minus', a.sign < 0); el.classList.toggle('plus', a.sign >= 0);
-      updateTotals();
-    },
-    adjDel: function (el) {
-      var l = adjList(el.dataset.scope); if (!l) return;
-      for (var i = 0; i < l.length; i++) if (l[i].id === el.dataset.id) { l.splice(i, 1); break; }
-      save(); render(true);
-    },
+    adjNew: function (el) { adjSheet(el.dataset.scope, null); },
+    adjEdit: function (el) { adjSheet(el.dataset.scope, el.dataset.id); },
+    adjSet: function (el) { if (sheetCtx && sheetCtx.adj) sheetCtx.adj.set(parseFloat(el.dataset.s), el); },
+    adjRemove: function () { if (sheetCtx && sheetCtx.adj) sheetCtx.adj.remove(); },
     pickQty: function (el, e) {
       e.stopPropagation();
       var p = ctxPerson(), np = L.byCode(el.dataset.code);
