@@ -183,10 +183,36 @@
     });
     return out;
   }
+  function personItems(p, o) {
+    return applyPersonChanges(applyOrderChanges(L.parseText(p.text || '', p.ov).concat(cartItems(p)), o), p);
+  }
+  /* Menge pro Code in der ganzen Bestellung (für den 10+ Preis) */
+  function orderQty(o) {
+    var m = {};
+    if (!o) return m;
+    o.persons.forEach(function (pp) {
+      personItems(pp, o).forEach(function (i) { if (i.status === 'ok' && (i.unit === 'kit' || i.unit === 'bottle')) m[i.code] = (m[i.code] || 0) + i.qty; });
+    });
+    return m;
+  }
+  /* 10+ Rabatt, den diese Person durch die Sammelbestellung bekommen kann */
+  function tierOffers(items, o) {
+    var oq = orderQty(o), own = {}, out = [];
+    items.forEach(function (i) { if (i.status === 'ok' && (i.unit === 'kit' || i.unit === 'bottle')) own[i.code] = (own[i.code] || 0) + i.qty; });
+    Object.keys(own).forEach(function (c) {
+      var pr = L.byCode(c);
+      if (!pr || (pr.s !== 'pep' && pr.s !== 'oral') || pr.p[1] == null || pr.p[0] == null || pr.p[1] >= pr.p[0]) return;
+      if (own[c] >= 10 || (oq[c] || 0) < 10) return;
+      out.push({ code: c, qty: own[c], total: oq[c], old: L.round2(pr.p[0] * own[c]), neu: L.round2(pr.p[1] * own[c]), unit: pr.s === 'oral' ? 'bottle' : 'kit' });
+    });
+    return out;
+  }
   function personCalc(p, o) {
     if (!o) o = findOrderOf(p);
-    var items = applyPersonChanges(applyOrderChanges(L.parseText(p.text || '', p.ov).concat(cartItems(p)), o), p);
-    var priced = L.priceItems(items);
+    var items = personItems(p, o);
+    var offers = tierOffers(items, o), force = {}, dec = p.tierDec || {};
+    offers.forEach(function (f) { f.dec = dec[f.code] || null; if (f.dec === 'yes') force[f.code] = true; });
+    var priced = L.priceItems(items, { forceTier: force });
     var remItems = items.filter(function (i) { return i.status === 'removed' || i.status === 'unavail'; });
     var removed = L.priceItems(remItems.map(function (i) { return { status: 'ok', code: i.code, qty: i.qty, unit: i.unit }; })).lines;
     removed.forEach(function (l) { remItems.forEach(function (i) { if (i.code === l.p.c) { if (i.repTo) l.repTo = i.repTo; if (i.status === 'unavail') l.unav = true; } }); });
@@ -194,7 +220,7 @@
     var count = items.filter(function (i) { return i.status === 'ok'; }).length;
     var adj = adjSum(p.adj);
     var end = L.round2(priced.total + adj);
-    return { items: items, priced: priced, removed: removed, issues: issues, count: count, adj: adj, end: end, pay: payInfo(p, o, end) };
+    return { items: items, priced: priced, removed: removed, issues: issues, count: count, adj: adj, end: end, pay: payInfo(p, o, end), offers: offers, tierOpen: offers.filter(function (f) { return !f.dec; }) };
   }
   function findOrderOf(p) {
     for (var i = 0; i < db.orders.length; i++) if (db.orders[i].persons.indexOf(p) >= 0) return db.orders[i];
@@ -353,6 +379,7 @@
       var p = x.p, pc = x.c;
       var sub = esc(pc.count + (pc.count === 1 ? ' Position' : ' Positionen'));
       if (pc.issues) sub = '<span class="warnc">' + pc.issues + (pc.issues === 1 ? ' Frage offen' : ' Fragen offen') + '</span>';
+      if (pc.tierOpen.length) sub = '<span class="okc">● Rabatt verfügbar</span>';
       if (!p.text && !(p.cart || []).length) sub = 'Noch nichts bestellt';
       var paySub = pc.pay.state === 'back' ? '<span class="blue">' + eurFmt(pc.pay.back) + ' zurück</span>' : pc.pay.state === 'paid' ? '<span class="okc">✓ bezahlt</span>' :
         (pc.pay.state === 'open' || pc.pay.state === 'part') ? '<span class="warnc">' + eurFmt(pc.pay.open) + ' offen</span>' : (r ? eurFmt(pc.end * r) : '–');
@@ -416,11 +443,31 @@
       '<button class="tile" data-act="openShop"><span class="ti">' + ICON_BAG + '</span><b>Shop öffnen</b><small>Person sucht selbst aus</small></button></div>';
     h += '<div class="sec" style="margin-top:22px"><div class="sh"><span>Bestelltext</span></div>' +
       '<div class="card"><textarea class="ta" id="ptext" data-inp="ptext" placeholder="Bestellung hier einfügen, z. B.&#10;2x Reta 10mg&#10;BPC 157 5mg 3 Kits&#10;Anavar 10mg 2 Dosen" spellcheck="false" autocapitalize="none">' + esc(p.text || '') + '</textarea></div></div>';
+    h += '<div id="poffer">' + offerBlock(o, p) + '</div>';
     h += '<div id="pres">' + personResult(o, p) + '</div>';
     h += '<div id="ppay">' + payBlock(o, p) + '</div>';
     h += trackingBlock(p.tracking, 'person');
     h += '<div class="sec"><div class="card"><div class="row tap" data-act="deletePerson"><div class="main"><div class="t red" style="text-align:center">Person entfernen</div></div></div></div></div>';
     h += '<div class="spacer"></div>';
+    return h;
+  }
+
+  function offerBlock(o, p) {
+    var c = personCalc(p, o), open = c.tierOpen;
+    var h = '';
+    if (open.length) {
+      var sv = 0; open.forEach(function (f) { sv += f.old - f.neu; });
+      h += '<div class="offer"><div class="of-h"><span class="of-i">%</span><div><b>10+ Rabatt verfügbar</b><small>Zusammen mit den anderen Personen wird der 10+ Preis erreicht.</small></div></div>';
+      open.forEach(function (f) {
+        h += '<div class="of-r"><span class="c">' + esc(f.code) + '</span><span class="q">' + esc(L.fmtQ(f.qty) + ' ' + L.unitLabel(f.unit, f.qty)) + ' · zusammen ' + esc(L.fmtQ(f.total)) + '</span>' +
+          '<span class="p"><s>' + usd(f.old) + '</s> ' + usd(f.neu) + '</span></div>';
+      });
+      h += '<div class="of-s">Ersparnis für ' + esc(p.name) + ': <b>' + usd(L.round2(sv)) + '</b></div>' +
+        '<div class="of-b"><button class="btn plain" data-act="tierNo">Nein</button><button class="btn primary" data-act="tierYes">Rabatt anwenden</button></div></div>';
+    } else if (c.offers.some(function (f) { return f.dec; })) {
+      var yes = c.offers.filter(function (f) { return f.dec === 'yes'; }).length;
+      h += '<div class="sf tap" data-act="tierReset" style="padding-top:14px">' + (yes ? '<span class="okc">✓ 10+ Rabatt angewendet</span>' : '10+ Rabatt nicht angewendet') + ' · <span class="blue">ändern</span></div>';
+    }
     return h;
   }
 
@@ -437,11 +484,11 @@
       h += '<div class="sumline tap" data-act="payEdit" data-id="' + x.id + '"><span class="k tx"><span class="sgn subc">−</span>Bezahlt' + (x.date ? ' <span class="subc">' + esc(dMid(x.date)) + '</span>' : '') + (x.note ? ' <span class="subc">· ' + esc(x.note) + '</span>' : '') + '</span>' +
         '<span class="v">' + (x.cur === 'USD' ? usd(Number(x.amt)) + ' <span class="subc" style="font-weight:400">(' + eurFmt(eur) + ')</span>' : eurFmt(eur)) + '</span></div>';
     });
-    if (pi.over) h += '<div class="sumline big"><span class="k">Bekommt zurück</span><span class="v blue">' + eurFmt(pi.back) + '</span></div>';
+    if (pi.over) h += '<div class="sumline big"><span class="k">Bekommt zurück</span><span class="v blue">' + eurFmt(pi.back) + (r ? ' <span class="subc" style="font-size:15px;font-weight:500">(' + usd(L.round2(pi.back / r)) + ')</span>' : '') + '</span></div>';
     else if (pi.state === 'paid') h += '<div class="sumline big"><span class="k">Offen</span><span class="v okc">✓ bezahlt</span></div>';
     else h += '<div class="sumline big"><span class="k">Offen</span><span class="v warnc">' + eurFmt(pi.open) + '</span></div>';
     h += '</div>';
-    if (pi.over) h += '<div class="sf">Die Bestellung wurde günstiger, z. B. weil etwas nicht vorhanden war. Gibst du das Geld zurück, tippe die Zahlung an und ändere den Betrag.</div>';
+    if (pi.over) h += '<div class="sf">Die Bestellung wurde günstiger – durch Rabatt oder weil etwas nicht vorhanden war. Gibst du das Geld zurück, tippe die Zahlung an und ändere den Betrag.</div>';
     if (pi.state !== 'paid' && !pi.over) h += '<div class="btnrow"><button class="btn" data-act="payNew">Zahlung eintragen</button><button class="btn" data-act="payAll">Alles bezahlt</button></div>';
     return h + '</div>';
   }
@@ -488,7 +535,7 @@
       '<button class="hbtn" data-act="adjNew" data-scope="' + scope + '" aria-label="Plus oder Minus hinzufügen">' + ICON_PLUS_S + '</button></div><div class="card">';
     h += '<div class="rcpt">';
     lines.forEach(function (l) {
-      h += '<div class="rc' + (scope === 'order' ? ' tap" data-act="aggItem" data-code="' + esc(l.p.c) + '" style="margin:0 -16px;padding:5px 16px' : '') + '"><span class="c">' + esc(l.p.c) + '</span><span class="q">' + esc(L.fmtQ(l.qty) + ' ' + L.unitLabel(l.unit, l.qty)) + '</span><span class="p">' + (l.total != null ? usd(l.total) : '–') + '</span></div>';
+      h += '<div class="rc' + (scope === 'order' ? ' tap" data-act="aggItem" data-code="' + esc(l.p.c) + '" style="margin:0 -16px;padding:5px 16px' : '') + '"><span class="c">' + esc(l.p.c) + '</span><span class="q">' + esc(L.fmtQ(l.qty) + ' ' + L.unitLabel(l.unit, l.qty)) + (l.forced ? ' <span class="okc" style="font-size:13px">Rabatt</span>' : '') + '</span><span class="p">' + (l.forced ? '<s>' + usd(l.orig) + '</s> ' : '') + (l.total != null ? usd(l.total) : '–') + '</span></div>';
     });
     (removed || []).forEach(function (l) {
       h += '<div class="rc rm"><span class="c strike subc">' + esc(l.p.c) + '</span><span class="q"><span class="strike">' + esc(L.fmtQ(l.qty) + ' ' + L.unitLabel(l.unit, l.qty)) + '</span> <span class="red" style="font-size:13px">' + (l.repTo ? 'nicht da → ' + esc(l.repTo) : (l.unav ? 'nicht verfügbar' : 'nicht vorhanden')) + '</span></span><span class="p strike subc">' + (l.total != null ? usd(l.total) : '') + '</span></div>';
@@ -1354,7 +1401,7 @@
     var t = top();
     if (t.v !== 'person' || state.tab !== 'orders') { render(true); return; }
     var o = findOrder(t.oid), p = findPerson(o, t.pid), box = document.getElementById('pres');
-    if (box && p) { box.innerHTML = personResult(o, p); var pb = document.getElementById('ppay'); if (pb) pb.innerHTML = payBlock(o, p); } else render(true);
+    if (box && p) { box.innerHTML = personResult(o, p); var pb = document.getElementById('ppay'); if (pb) pb.innerHTML = payBlock(o, p); var po = document.getElementById('poffer'); if (po) po.innerHTML = offerBlock(o, p); } else render(true);
   }
 
   var actions = {
@@ -1483,6 +1530,9 @@
     adjName: function (el) { if (sheetCtx && sheetCtx.adj) sheetCtx.adj.name(el.dataset.n, el); },
     payFill: function () { if (sheetCtx && sheetCtx.pay) sheetCtx.pay.fill(); },
     payNote: function (el) { if (sheetCtx && sheetCtx.pay) sheetCtx.pay.note(el.dataset.n); },
+    tierYes: function () { var p = ctxPerson(), o = ctxOrder(); p.tierDec = p.tierDec || {}; personCalc(p, o).tierOpen.forEach(function (f) { p.tierDec[f.code] = 'yes'; }); save(); render(true); toast('Rabatt angewendet'); },
+    tierNo: function () { var p = ctxPerson(), o = ctxOrder(); p.tierDec = p.tierDec || {}; personCalc(p, o).tierOpen.forEach(function (f) { p.tierDec[f.code] = 'no'; }); save(); render(true); },
+    tierReset: function () { var p = ctxPerson(); p.tierDec = {}; save(); render(true); },
     payNew: function () { paySheet(null, false); },
     payAll: function () { paySheet(null, true); },
     payEdit: function (el) { paySheet(el.dataset.id, false); },

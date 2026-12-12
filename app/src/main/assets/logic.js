@@ -552,7 +552,8 @@
   }
 
   /* Positionen zusammenfassen und berechnen. items: [{code, qty, unit}] */
-  function priceItems(items) {
+  function priceItems(items, opts) {
+    var force = (opts && opts.forceTier) || {};
     var map = {}, order = [];
     items.forEach(function (it) {
       if (!it || it.status !== 'ok' || !it.code) return;
@@ -572,12 +573,14 @@
           formula: p.c + ' × ' + fmtQ(L.qty) + ' g (' + rp.label + '-Preis ' + usd(rp.tierPrice) + ') = ' + usd(rp.total) });
         return;
       }
-      var up = unitPrice(p, L.unit, L.qty);
+      var forced = !!force[p.c] && (p.s === 'pep' || p.s === 'oral') && p.p[1] != null && L.qty < 10;
+      var up = forced ? p.p[1] : unitPrice(p, L.unit, L.qty);
       if (up == null) { missing.push(p.c); lines.push({ p: p, unit: L.unit, qty: L.qty, price: null, total: null, formula: p.c + ' × ' + fmtQ(L.qty) + ' ' + unitLabel(L.unit, L.qty) + ' = kein Preis' }); return; }
       var t = round2(up * L.qty);
-      var tier10 = (p.s === 'pep' || p.s === 'oral') && L.qty >= 10 && p.p[1] != null && p.p[1] !== p.p[0];
+      var tier10 = (p.s === 'pep' || p.s === 'oral') && (L.qty >= 10 || forced) && p.p[1] != null && p.p[1] !== p.p[0];
       total += t;
       lines.push({ p: p, unit: L.unit, qty: L.qty, price: up, total: t, tier10: tier10,
+        forced: forced, orig: forced ? round2(p.p[0] * L.qty) : null,
         formula: p.c + ' × ' + fmtQ(L.qty) + ' ' + unitLabel(L.unit, L.qty) + ' à ' + usd(up) + (tier10 ? ' (10+)' : '') + ' = ' + usd(t) });
     });
     return { lines: lines, total: round2(total), missing: missing };
