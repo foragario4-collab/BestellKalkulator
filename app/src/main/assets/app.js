@@ -977,8 +977,15 @@
     var ours = {};
     c.agg.lines.forEach(function (l) { if (!ours[l.p.c]) { ours[l.p.c] = { qty: 0, total: 0, unit: l.unit }; codes.push(l.p.c); } ours[l.p.c].qty += l.qty; ours[l.p.c].total = L.round2(ours[l.p.c].total + (l.total || 0)); });
     sp.order.forEach(function (cd) { if (codes.indexOf(cd) < 0) codes.push(cd); });
+    var catBad = 0;
     codes.forEach(function (cd) {
       var a = ours[cd] || null, b = sp.items[cd] || null, st = 'ok';
+      if (b && b.hasPrice) {
+        var pp = L.byCode(cd), u = b.unit || (a && a.unit) || L.defaultUnit(pp);
+        var cat = L.priceItems([{ status: 'ok', code: cd, qty: b.qty, unit: u }]).total;
+        b.cat = cat; b.catOk = Math.abs(cat - b.total) < 0.005;
+        if (!b.catOk) catBad++;
+      }
       if (!a) st = 'extra'; else if (!b) st = 'missing';
       else if (Math.abs(a.qty - b.qty) > 0.001) st = 'qty';
       else if (b.hasPrice && Math.abs(a.total - b.total) > 0.005) st = 'price';
@@ -992,7 +999,7 @@
     var totDiff = Math.abs(theirTotal - c.end) > 0.005;
     if (shipDiff) diffs++;
     if (totDiff && !diffs) diffs++;
-    return { c: c, sp: sp, rows: rows, diffs: diffs, theirTotal: L.round2(theirTotal), shipDiff: shipDiff, totDiff: totDiff, otherSum: L.round2(otherSum) };
+    return { c: c, sp: sp, rows: rows, diffs: diffs, catBad: catBad, theirTotal: L.round2(theirTotal), shipDiff: shipDiff, totDiff: totDiff, otherSum: L.round2(otherSum) };
   }
   function vRecon(t) {
     var o = findOrder(t.id);
@@ -1013,14 +1020,26 @@
       (R.diffs ? '<div class="rc-badge warn">' + R.diffs + (R.diffs === 1 ? ' Unterschied' : ' Unterschiede') + '</div>' : '<div class="rc-badge ok">✓ Alles stimmt</div>') +
       '<div class="cmp2"><div><span class="l">Deine Berechnung</span><span class="v">' + usd(R.c.end) + '</span></div><div><span class="l">Lieferant</span><span class="v">' + usd(R.theirTotal) + '</span></div></div>' +
       (Math.abs(delta) > 0.005 ? '<div class="meta" style="font-weight:600;color:var(' + (delta > 0 ? '--orange' : '--green') + ')">Lieferant verlangt ' + usd(Math.abs(delta)) + (delta > 0 ? ' mehr' : ' weniger') + '</div>' : '') +
-      '</div></div></div>';
+      '</div>' +
+      '<div class="chkrow"><span class="ck ' + (R.catBad ? 'bad' : 'ok') + '">' + (R.catBad ? '!' : '✓') + '</span><div><b>Preise laut Katalog</b><small>' + (R.catBad ? R.catBad + (R.catBad === 1 ? ' Preis weicht' : ' Preise weichen') + ' von der Preisliste ab' : 'Alle Preise auf der Rechnung stimmen mit der Preisliste') + '</small></div></div>' +
+      '<div class="chkrow"><span class="ck ' + (R.rows.some(function (x) { return x.st !== 'ok'; }) ? 'bad' : 'ok') + '">' + (R.rows.some(function (x) { return x.st !== 'ok'; }) ? '!' : '✓') + '</span><div><b>Mit deiner Bestellung</b><small>' +
+      (function () { var m = R.rows.filter(function (x) { return x.st === 'missing'; }).length, e = R.rows.filter(function (x) { return x.st === 'extra'; }).length, q = R.rows.filter(function (x) { return x.st === 'qty' || x.st === 'price'; }).length; var parts = []; if (m) parts.push(m + ' fehlt'); if (e) parts.push(e + ' extra'); if (q) parts.push(q + ' anders'); return parts.length ? parts.join(' · ') : 'Alle Produkte und Mengen stimmen'; })() +
+      '</small></div></div></div></div>';
     h += '<div class="sec"><div class="card"><div class="rtab head"><div class="rc1">Produkt</div><div class="rc2">Du</div><div class="rc2">Lieferant</div><div class="rc3">±</div></div>';
     R.rows.forEach(function (r) {
       var cls = r.st === 'ok' ? '' : ' bad';
       var lab = { ok: '<span class="okc">✓</span>', qty: '<span class="warnc">Menge</span>', price: '<span class="warnc">' + (r.diff > 0 ? '+' : '−') + usd(Math.abs(r.diff)) + '</span>', missing: '<span class="red">fehlt</span>', extra: '<span class="red">extra</span>' }[r.st];
-      var cell = function (x, u) { return x ? '<b>' + (x.hasPrice === false ? '–' : usd(x.total)) + '</b><small>' + esc(L.fmtQ(x.qty) + ' ' + L.unitLabel(u || x.unit || 'kit', x.qty)) + '</small>' : '<b class="subc">–</b><small>&nbsp;</small>'; };
+      var cell = function (x, u, sup) {
+        if (!x) return '<b class="subc">–</b><small>&nbsp;</small>';
+        var catLine = '';
+        if (sup && x.hasPrice) {
+          if (!x.catOk) catLine = '<small class="catl" style="color:var(--orange)">Liste ' + usd(x.cat) + '</small>';
+          else if (r.st !== 'ok') catLine = '<small class="catl" style="color:var(--green)">Liste ✓</small>';
+        }
+        return '<b>' + (x.hasPrice === false ? '–' : usd(x.total)) + '</b><small>' + esc(L.fmtQ(x.qty) + ' ' + L.unitLabel(u || x.unit || 'kit', x.qty)) + '</small>' + catLine;
+      };
       h += '<div class="rtab' + cls + '"><div class="rc1"><b>' + esc(r.code) + '</b><small>' + esc(shortName(L.byCode(r.code))) + '</small></div>' +
-        '<div class="rc2">' + cell(r.a, r.a && r.a.unit) + '</div><div class="rc2' + (r.st === 'qty' || r.st === 'price' ? ' hl' : '') + '">' + cell(r.b, r.a && r.a.unit) + '</div><div class="rc3">' + lab + '</div></div>';
+        '<div class="rc2">' + cell(r.a, r.a && r.a.unit) + '</div><div class="rc2' + (r.st === 'qty' || r.st === 'price' || (r.b && r.b.hasPrice && !r.b.catOk) ? ' hl' : '') + '">' + cell(r.b, r.a && r.a.unit, true) + '</div><div class="rc3">' + lab + '</div></div>';
     });
     // Shipping, Sonstiges, Total
     h += '<div class="rtab sum"><div class="rc1"><b>Shipping</b></div><div class="rc2"><b>' + usd(R.c.ship) + '</b></div><div class="rc2' + (R.shipDiff ? ' hl' : '') + '"><b>' + (R.sp.ship != null ? usd(R.sp.ship) : '–') + '</b></div><div class="rc3">' + (R.sp.ship == null ? '' : R.shipDiff ? '<span class="warnc">' + (R.sp.ship > R.c.ship ? '+' : '−') + usd(Math.abs(L.round2(R.sp.ship - R.c.ship))) + '</span>' : '<span class="okc">✓</span>') + '</div></div>';
@@ -1029,7 +1048,7 @@
     }
     h += '<div class="rtab sum total"><div class="rc1"><b>Total</b></div><div class="rc2"><b>' + usd(R.c.end) + '</b></div><div class="rc2' + (R.totDiff ? ' hl' : '') + '"><b>' + usd(R.theirTotal) + '</b>' + (R.sp.total == null ? '<small>berechnet</small>' : '') + '</div><div class="rc3">' + (R.totDiff ? '<span class="warnc">' + (delta > 0 ? '+' : '−') + usd(Math.abs(delta)) + '</span>' : '<span class="okc">✓</span>') + '</div></div>';
     h += '</div>';
-    h += '<div class="sf">„fehlt“ = bei dir bestellt, auf der Rechnung nicht. „extra“ = auf der Rechnung, aber nicht bestellt. Gelb markiert = Menge oder Preis anders.</div></div>';
+    h += '<div class="sf">„fehlt“ = bei dir bestellt, auf der Rechnung nicht. „extra“ = auf der Rechnung, aber nicht bestellt. „Liste“ = Preis laut Preisliste für diese Menge. Gelb = Menge oder Preis anders.</div></div>';
     if (R.sp.unknown.length) {
       h += '<div class="sec"><div class="sh">Nicht erkannt</div><div class="card">';
       R.sp.unknown.forEach(function (u) { h += '<div class="row"><div class="main"><div class="t subc" style="font-size:15px">' + esc(u) + '</div></div></div>'; });

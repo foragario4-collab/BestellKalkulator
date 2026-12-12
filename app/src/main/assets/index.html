@@ -199,6 +199,13 @@ html.dark #toast{background:rgba(60,60,64,.92)}
 .spacer{height:28px}
 .ti-s{width:30px;height:30px;border-radius:8px;background:var(--tint);color:var(--blue);display:flex;align-items:center;justify-content:center;flex:none}
 .ti-s svg{width:18px;height:18px}
+.chkrow{display:flex;gap:12px;align-items:center;padding:12px 16px;position:relative;text-align:left}
+.chkrow::before{content:"";position:absolute;top:0;left:16px;right:16px;height:.5px;background:var(--sep)}
+.chkrow b{display:block;font-size:16px;font-weight:600}
+.chkrow small{display:block;font-size:14px;color:var(--sub);margin-top:1px}
+.ck{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;flex:none}
+.ck.ok{background:rgba(52,199,89,.15);color:var(--green)}
+.ck.bad{background:var(--tintO);color:var(--orange)}
 .rc-badge{display:inline-flex;height:28px;align-items:center;padding:0 12px;border-radius:14px;font-size:14px;font-weight:600}
 .rc-badge.ok{background:rgba(52,199,89,.14);color:var(--green)}
 .rc-badge.warn{background:var(--tintO);color:var(--orange)}
@@ -217,6 +224,8 @@ html.dark #toast{background:rgba(60,60,64,.92)}
 .rtab small{display:block;font-size:12px;color:var(--sub);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rtab.head .rc2,.rtab.head .rc3{font-weight:500}
 .rtab .rc2.hl{background:var(--tintO)}
+.rtab small.catl{white-space:normal;overflow:visible;font-weight:500}
+.rtab.sum small{white-space:normal}
 .rtab.sum .rc1 b{font-weight:500}
 .rtab.total .rc1 b,.rtab.total .rc2 b{font-weight:700;font-size:16px}
 .offer{margin:18px 16px 0;background:var(--card);border-radius:16px;padding:14px 16px 14px;box-shadow:inset 0 0 0 1.5px rgba(52,199,89,.55)}
