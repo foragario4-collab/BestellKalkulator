@@ -297,6 +297,7 @@
       if (t.v === 'order') html = vOrder(t);
       else if (t.v === 'person') html = vPerson(t);
       else if (t.v === 'shop') html = vShop(t);
+      else if (t.v === 'recon') html = vRecon(t);
       else html = vOrders();
     }
     var cls = keepScroll ? 'screen' : 'screen' + (state.anim ? ' ' + state.anim : '');
@@ -397,6 +398,11 @@
       if (c.agg.missing.length) h += '<div class="sf orange">Ohne Preis in der Liste: ' + esc(c.agg.missing.join(', ')) + '</div>';
       h += '<div class="sf">Tippe auf ein Produkt, um es als nicht verfügbar zu markieren oder zu ersetzen.</div>';
       h += '<div class="btnrow"><button class="btn" data-act="copyOrder">' + ICON_COPY + 'Kopieren</button><button class="btn" data-act="shareOrder">' + ICON_SHARE + 'Teilen</button></div>';
+      var rc = o.supplierText ? reconCalc(o) : null;
+      h += '<div class="sec" style="margin-top:22px"><div class="card"><div class="row tap" data-act="openRecon"><span class="ti-s">' + ICON_SCALE + '</span>' +
+        '<div class="main"><div class="t">Abgleich mit Lieferant</div><div class="s">' +
+        (!rc ? 'Rechnung einfügen und vergleichen' : rc.diffs ? '<span class="warnc">' + rc.diffs + (rc.diffs === 1 ? ' Unterschied' : ' Unterschiede') + '</span>' : '<span class="okc">✓ Alles stimmt</span>') +
+        '</div></div>' + CHEV + '</div></div></div>';
     }
 
     if (c.unav.lines.length) {
@@ -913,6 +919,113 @@
         if (top().v === 'shop') refreshShop();
       }
     };
+  }
+
+  /* ---------- Abgleich mit Lieferanten-Rechnung ---------- */
+  var ICON_SCALE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M7 21h10M5 7h14"/><path d="M5 7l-3 7a3.5 3.5 0 0 0 6 0zM19 7l-3 7a3.5 3.5 0 0 0 6 0z"/></svg>';
+  function parseMoney(str) {
+    str = String(str).replace(/\s/g, '');
+    if (/^\d{1,3}([.,]\d{3})+$/.test(str)) return parseFloat(str.replace(/[.,]/g, ''));
+    if (/^\d{1,3}([.,]\d{3})+[.,]\d{1,2}$/.test(str)) { var dec = str.slice(-3).replace(',', '.'); return parseFloat(str.slice(0, -3).replace(/[.,]/g, '') + dec); }
+    return parseFloat(str.replace(',', '.'));
+  }
+  function findPrice(line) {
+    var re = /\$\s*(\d[\d.,]*)|(\d[\d.,]*)\s*(?:\$|usd\b|dollar)/gi, m, last = null;
+    while ((m = re.exec(line))) last = { v: parseMoney(m[1] || m[2]), raw: m[0] };
+    if (!last) { // "Total: 1485" ohne $-Zeichen
+      var m2 = line.match(/(?:total|gesamt|summe|sum|shipping|versand|freight)\s*[:=]?\s*(\d[\d.,]*)\s*$/i);
+      if (m2) last = { v: parseMoney(m2[1]), raw: m2[1] };
+    }
+    return last && !isNaN(last.v) ? last : null;
+  }
+  function parseSupplier(text) {
+    var res = { items: {}, order: [], ship: null, total: null, other: [], unknown: [] };
+    String(text || '').split(/\r?\n/).forEach(function (raw) {
+      var line = raw.trim(); if (!line) return;
+      var pr = findPrice(line);
+      var low = line.toLowerCase();
+      if (/ship|versand|fracht|freight|delivery|porto/.test(low) && pr) { res.ship = (res.ship || 0) + pr.v; return; }
+      if (/\b(total|gesamt|summe|sum|grand)\b/.test(low) && pr) { res.total = pr.v; return; }
+      var rest = pr ? line.replace(pr.raw, ' ') : line;
+      var r = L.parseLine(rest);
+      var code = r.code || (r.status === 'askform' || r.status === 'confirm' || r.status === 'askqty' ? (r.code || r.alts[0]) : null);
+      if (r.status === 'askform') code = r.alts[0];
+      if (code && L.byCode(code)) {
+        var q = r.qty;
+        if (!res.items[code]) { res.items[code] = { qty: 0, total: 0, hasPrice: false, unit: r.unit }; res.order.push(code); }
+        res.items[code].qty = L.round2(res.items[code].qty + q);
+        if (pr) { res.items[code].total = L.round2(res.items[code].total + pr.v); res.items[code].hasPrice = true; }
+        return;
+      }
+      if (pr) res.other.push({ label: line.replace(pr.raw, '').replace(/[:=\-–]+\s*$/, '').trim() || 'Sonstiges', v: /discount|rabatt|-\s*\$/i.test(line) ? -pr.v : pr.v });
+      else if (/\d/.test(line)) res.unknown.push(line);
+    });
+    return res;
+  }
+  function reconCalc(o) {
+    var c = orderCalc(o), sp = parseSupplier(o.supplierText), rows = [], diffs = 0, codes = [];
+    var ours = {};
+    c.agg.lines.forEach(function (l) { if (!ours[l.p.c]) { ours[l.p.c] = { qty: 0, total: 0, unit: l.unit }; codes.push(l.p.c); } ours[l.p.c].qty += l.qty; ours[l.p.c].total = L.round2(ours[l.p.c].total + (l.total || 0)); });
+    sp.order.forEach(function (cd) { if (codes.indexOf(cd) < 0) codes.push(cd); });
+    codes.forEach(function (cd) {
+      var a = ours[cd] || null, b = sp.items[cd] || null, st = 'ok';
+      if (!a) st = 'extra'; else if (!b) st = 'missing';
+      else if (Math.abs(a.qty - b.qty) > 0.001) st = 'qty';
+      else if (b.hasPrice && Math.abs(a.total - b.total) > 0.005) st = 'price';
+      if (st !== 'ok') diffs++;
+      rows.push({ code: cd, a: a, b: b, st: st, diff: L.round2((b && b.hasPrice ? b.total : 0) - (a ? a.total : 0)) });
+    });
+    var otherSum = 0; sp.other.forEach(function (x) { otherSum += x.v; });
+    var theirsSum = 0; sp.order.forEach(function (cd) { theirsSum += sp.items[cd].total; });
+    var theirTotal = sp.total != null ? sp.total : L.round2(theirsSum + (sp.ship || 0) + otherSum);
+    var shipDiff = sp.ship != null && Math.abs(sp.ship - c.ship) > 0.005;
+    var totDiff = Math.abs(theirTotal - c.end) > 0.005;
+    if (shipDiff) diffs++;
+    if (totDiff && !diffs) diffs++;
+    return { c: c, sp: sp, rows: rows, diffs: diffs, theirTotal: L.round2(theirTotal), shipDiff: shipDiff, totDiff: totDiff, otherSum: L.round2(otherSum) };
+  }
+  function vRecon(t) {
+    var o = findOrder(t.id);
+    if (!o) { state.stack.pop(); return vOrders(); }
+    var h = navBar('Zurück', 'Abgleich', '');
+    h += '<div class="lt">Abgleich</div><div class="lsub">Deine Berechnung neben der Rechnung vom Lieferanten</div>';
+    h += '<div class="sec" style="margin-top:18px"><div class="sh"><span>Rechnung vom Lieferanten</span><button class="hbtn" data-act="reconPaste">Einfügen</button></div>' +
+      '<div class="card"><textarea class="ta" id="rtext" data-inp="rtext" placeholder="Rechnung hier einfügen, z. B.&#10;RT10 = 10kit $550&#10;BP5 = 2kit $60&#10;Shipping: $50&#10;Total: $660" spellcheck="false" autocapitalize="none" style="min-height:96px">' + esc(o.supplierText || '') + '</textarea></div></div>';
+    h += '<div id="rres">' + reconResult(o) + '</div>';
+    h += '<div class="spacer"></div>';
+    return h;
+  }
+  function reconResult(o) {
+    if (!o.supplierText || !o.supplierText.trim()) return '<div class="sf" style="padding-top:10px">Füge die Rechnung oder Liste ein, die du vom Lieferanten bekommen hast. Codes, Mengen und Preise werden automatisch erkannt und mit deiner Bestellung verglichen.</div>';
+    var R = reconCalc(o), h = '';
+    var delta = L.round2(R.theirTotal - R.c.end);
+    h += '<div class="sec" style="margin-top:18px"><div class="card"><div class="hero" style="padding:18px 20px 16px">' +
+      (R.diffs ? '<div class="rc-badge warn">' + R.diffs + (R.diffs === 1 ? ' Unterschied' : ' Unterschiede') + '</div>' : '<div class="rc-badge ok">✓ Alles stimmt</div>') +
+      '<div class="cmp2"><div><span class="l">Deine Berechnung</span><span class="v">' + usd(R.c.end) + '</span></div><div><span class="l">Lieferant</span><span class="v">' + usd(R.theirTotal) + '</span></div></div>' +
+      (Math.abs(delta) > 0.005 ? '<div class="meta ' + (delta > 0 ? 'warnc' : 'okc') + '" style="font-weight:600">Lieferant verlangt ' + usd(Math.abs(delta)) + (delta > 0 ? ' mehr' : ' weniger') + '</div>' : '') +
+      '</div></div></div>';
+    h += '<div class="sec"><div class="card"><div class="rtab head"><div class="rc1">Produkt</div><div class="rc2">Du</div><div class="rc2">Lieferant</div><div class="rc3">±</div></div>';
+    R.rows.forEach(function (r) {
+      var cls = r.st === 'ok' ? '' : ' bad';
+      var lab = { ok: '<span class="okc">✓</span>', qty: '<span class="warnc">Menge</span>', price: '<span class="warnc">' + (r.diff > 0 ? '+' : '−') + usd(Math.abs(r.diff)) + '</span>', missing: '<span class="red">fehlt</span>', extra: '<span class="red">extra</span>' }[r.st];
+      var cell = function (x, u) { return x ? '<b>' + (x.hasPrice === false ? '–' : usd(x.total)) + '</b><small>' + esc(L.fmtQ(x.qty) + ' ' + L.unitLabel(u || x.unit || 'kit', x.qty)) + '</small>' : '<b class="subc">–</b><small>&nbsp;</small>'; };
+      h += '<div class="rtab' + cls + '"><div class="rc1"><b>' + esc(r.code) + '</b><small>' + esc(shortName(L.byCode(r.code))) + '</small></div>' +
+        '<div class="rc2">' + cell(r.a, r.a && r.a.unit) + '</div><div class="rc2' + (r.st === 'qty' || r.st === 'price' ? ' hl' : '') + '">' + cell(r.b, r.a && r.a.unit) + '</div><div class="rc3">' + lab + '</div></div>';
+    });
+    // Shipping, Sonstiges, Total
+    h += '<div class="rtab sum"><div class="rc1"><b>Shipping</b></div><div class="rc2"><b>' + usd(R.c.ship) + '</b></div><div class="rc2' + (R.shipDiff ? ' hl' : '') + '"><b>' + (R.sp.ship != null ? usd(R.sp.ship) : '–') + '</b></div><div class="rc3">' + (R.sp.ship == null ? '' : R.shipDiff ? '<span class="warnc">' + (R.sp.ship > R.c.ship ? '+' : '−') + usd(Math.abs(L.round2(R.sp.ship - R.c.ship))) + '</span>' : '<span class="okc">✓</span>') + '</div></div>';
+    if (R.c.adj || R.sp.other.length) {
+      h += '<div class="rtab sum"><div class="rc1"><b>Sonstiges</b><small>Rabatt, Zoll …</small></div><div class="rc2"><b>' + (R.c.adj ? (R.c.adj < 0 ? '−' : '') + usd(Math.abs(R.c.adj)) : '–') + '</b></div><div class="rc2"><b>' + (R.sp.other.length ? (R.otherSum < 0 ? '−' : '') + usd(Math.abs(R.otherSum)) : '–') + '</b></div><div class="rc3"></div></div>';
+    }
+    h += '<div class="rtab sum total"><div class="rc1"><b>Total</b></div><div class="rc2"><b>' + usd(R.c.end) + '</b></div><div class="rc2' + (R.totDiff ? ' hl' : '') + '"><b>' + usd(R.theirTotal) + '</b>' + (R.sp.total == null ? '<small>berechnet</small>' : '') + '</div><div class="rc3">' + (R.totDiff ? '<span class="warnc">' + (delta > 0 ? '+' : '−') + usd(Math.abs(delta)) + '</span>' : '<span class="okc">✓</span>') + '</div></div>';
+    h += '</div>';
+    h += '<div class="sf">„fehlt“ = bei dir bestellt, auf der Rechnung nicht. „extra“ = auf der Rechnung, aber nicht bestellt. Gelb markiert = Menge oder Preis anders.</div></div>';
+    if (R.sp.unknown.length) {
+      h += '<div class="sec"><div class="sh">Nicht erkannt</div><div class="card">';
+      R.sp.unknown.forEach(function (u) { h += '<div class="row"><div class="main"><div class="t subc" style="font-size:15px">' + esc(u) + '</div></div></div>'; });
+      h += '</div></div>';
+    }
+    return h;
   }
 
   /* Preisliste */
@@ -1533,6 +1646,18 @@
     tierYes: function () { var p = ctxPerson(), o = ctxOrder(); p.tierDec = p.tierDec || {}; personCalc(p, o).tierOpen.forEach(function (f) { p.tierDec[f.code] = 'yes'; }); save(); render(true); toast('Rabatt angewendet'); },
     tierNo: function () { var p = ctxPerson(), o = ctxOrder(); p.tierDec = p.tierDec || {}; personCalc(p, o).tierOpen.forEach(function (f) { p.tierDec[f.code] = 'no'; }); save(); render(true); },
     tierReset: function () { var p = ctxPerson(); p.tierDec = {}; save(); render(true); },
+    openRecon: function () { var o = ctxOrder(); if (o) push({ v: 'recon', id: o.id }); },
+    reconPaste: function () {
+      var o = ctxOrder(); if (!o) return;
+      var apply = function (txt) {
+        if (!txt) { toast('Zwischenablage ist leer'); return; }
+        o.supplierText = txt; save();
+        var ta = document.getElementById('rtext'); if (ta) { ta.value = txt; autosize(ta); }
+        var box = document.getElementById('rres'); if (box) box.innerHTML = reconResult(o);
+      };
+      if (A && A.paste) apply(A.paste());
+      else if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(apply).catch(function () { toast('Einfügen nicht möglich'); });
+    },
     payNew: function () { paySheet(null, false); },
     payAll: function () { paySheet(null, true); },
     payEdit: function (el) { paySheet(el.dataset.id, false); },
@@ -1622,6 +1747,10 @@
       save(true); updateTotals();
     } else if (k === 'defShip') {
       db.settings.shipping = el.value.trim() === '' ? 50 : numIn(el.value); save(true);
+    } else if (k === 'rtext') {
+      var ro = ctxOrder(); if (!ro) return;
+      ro.supplierText = el.value; autosize(el); save(true);
+      clearTimeout(inpT); inpT = setTimeout(function () { var box = document.getElementById('rres'); if (box) box.innerHTML = reconResult(ro); }, 300);
     } else if (k === 'shopQ') {
       state.shopQ = el.value;
       clearTimeout(inpT); inpT = setTimeout(refreshShop, 120);
@@ -1641,6 +1770,7 @@
   function autosize(ta) { ta.style.height = 'auto'; ta.style.height = Math.max(120, ta.scrollHeight + 2) + 'px'; }
   function afterRender() {
     var ta = document.getElementById('ptext'); if (ta) autosize(ta);
+    var rt = document.getElementById('rtext'); if (rt) autosize(rt);
   }
   function onScroll() {
     var n = document.getElementById('nav');
