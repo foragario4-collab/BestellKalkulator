@@ -930,7 +930,7 @@
     return parseFloat(str.replace(',', '.'));
   }
   function findPrice(line) {
-    var re = /\$\s*(\d[\d.,]*)|(\d[\d.,]*)\s*(?:\$|usd\b|dollar)/gi, m, last = null;
+    var re = /\$\s*(\d[\d.,]*)|(\d[\d.,]*)\s?(?:\$(?!\s*\d)|usd\b|dollar)/gi, m, last = null;
     while ((m = re.exec(line))) last = { v: parseMoney(m[1] || m[2]), raw: m[0] };
     if (!last) { // "Total: 1485" ohne $-Zeichen
       var m2 = line.match(/(?:total|gesamt|summe|sum|shipping|versand|freight)\s*[:=]?\s*(\d[\d.,]*)\s*$/i);
@@ -945,7 +945,17 @@
       var pr = findPrice(line);
       var low = line.toLowerCase();
       if (/ship|versand|fracht|freight|delivery|porto/.test(low) && pr) { res.ship = (res.ship || 0) + pr.v; return; }
-      if (/\b(total|gesamt|summe|sum|grand)\b/.test(low) && pr) { res.total = pr.v; return; }
+      if (/\b(total|gesamt|summe|sum|grand)\b/.test(low) && pr) {
+        // z. B. "Total: $4385-$400=$3985" -> Rabatt vom Lieferanten erkennen
+        var all = [], mm, re2 = /\$\s*(\d[\d.,]*)|(\d[\d.,]*)\s?\$(?!\s*\d)/g;
+        while ((mm = re2.exec(line))) all.push({ v: parseMoney(mm[1] || mm[2]), i: mm.index });
+        if (all.length >= 2 && /-|−/.test(line.slice(all[0].i, all[1].i + 1))) {
+          res.other.push({ label: 'Rabatt (Lieferant)', v: -all[1].v });
+          res.subtotal = all[0].v;
+          res.total = all.length >= 3 ? all[all.length - 1].v : L.round2(all[0].v - all[1].v);
+        } else res.total = pr.v;
+        return;
+      }
       var rest = pr ? line.replace(pr.raw, ' ') : line;
       var r = L.parseLine(rest);
       var code = r.code || (r.status === 'askform' || r.status === 'confirm' || r.status === 'askqty' ? (r.code || r.alts[0]) : null);
@@ -1015,7 +1025,7 @@
     // Shipping, Sonstiges, Total
     h += '<div class="rtab sum"><div class="rc1"><b>Shipping</b></div><div class="rc2"><b>' + usd(R.c.ship) + '</b></div><div class="rc2' + (R.shipDiff ? ' hl' : '') + '"><b>' + (R.sp.ship != null ? usd(R.sp.ship) : '–') + '</b></div><div class="rc3">' + (R.sp.ship == null ? '' : R.shipDiff ? '<span class="warnc">' + (R.sp.ship > R.c.ship ? '+' : '−') + usd(Math.abs(L.round2(R.sp.ship - R.c.ship))) + '</span>' : '<span class="okc">✓</span>') + '</div></div>';
     if (R.c.adj || R.sp.other.length) {
-      h += '<div class="rtab sum"><div class="rc1"><b>Sonstiges</b><small>Rabatt, Zoll …</small></div><div class="rc2"><b>' + (R.c.adj ? (R.c.adj < 0 ? '−' : '') + usd(Math.abs(R.c.adj)) : '–') + '</b></div><div class="rc2"><b>' + (R.sp.other.length ? (R.otherSum < 0 ? '−' : '') + usd(Math.abs(R.otherSum)) : '–') + '</b></div><div class="rc3"></div></div>';
+      h += '<div class="rtab sum"><div class="rc1"><b>Sonstiges</b><small>' + esc(R.sp.other.length ? R.sp.other.map(function (x) { return x.label; }).join(', ') : 'Rabatt, Zoll …') + '</small></div><div class="rc2"><b>' + (R.c.adj ? (R.c.adj < 0 ? '−' : '') + usd(Math.abs(R.c.adj)) : '–') + '</b></div><div class="rc2"><b>' + (R.sp.other.length ? (R.otherSum < 0 ? '−' : '') + usd(Math.abs(R.otherSum)) : '–') + '</b></div><div class="rc3"></div></div>';
     }
     h += '<div class="rtab sum total"><div class="rc1"><b>Total</b></div><div class="rc2"><b>' + usd(R.c.end) + '</b></div><div class="rc2' + (R.totDiff ? ' hl' : '') + '"><b>' + usd(R.theirTotal) + '</b>' + (R.sp.total == null ? '<small>berechnet</small>' : '') + '</div><div class="rc3">' + (R.totDiff ? '<span class="warnc">' + (delta > 0 ? '+' : '−') + usd(Math.abs(delta)) + '</span>' : '<span class="okc">✓</span>') + '</div></div>';
     h += '</div>';

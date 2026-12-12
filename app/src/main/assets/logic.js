@@ -209,6 +209,17 @@
     s = collapse(s).replace(/5\s+amino/g, '5amino');
     s = ' ' + s.replace(/\s+/g, ' ').trim() + ' ';
 
+    // Code am Zeilenanfang ist immer ein Code: "36G=2", "RET10 = 2kit", "375 = 1kit", "50G 2"
+    var leadP = null, leadExact = false;
+    var lead = raw.trim().toLowerCase().match(/^([0-9a-z+]+)\s*([=:]|\s|$)/);
+    if (lead && CODEMAP[lead[1]]) {
+      var lt = lead[1], hasEq = lead[2] === '=' || lead[2] === ':';
+      if (hasEq || (/^\d/.test(lt) && !/^\d+$/.test(lt) && !/\b(raw|raws|pulver|powder)\b/.test(s))) {
+        leadP = CODEMAP[lt]; leadExact = hasEq;
+        s = s.replace(' ' + lt + ' ', ' ');
+      }
+    }
+
     // Hinweise auf Bereich/Einheit
     var hint = null, unitHint = null;
     if (/\b(tabs?|tabletten|tablets?|caps|kapseln|capsules?|oral)\b/.test(s)) hint = 'oral';
@@ -262,7 +273,7 @@
     var codeOk = function (p) { return p && !(p.s === 'cart' && hint !== 'cart'); };
 
     // Code direkt erkennen ("RT10", "rt 10")
-    var codeP = null;
+    var codeP = leadP;
     var toks = s.trim().split(' ');
     for (var i = 0; i < toks.length && !codeP; i++) {
       var t = toks[i];
@@ -313,7 +324,7 @@
       // Vials oder Cartridge? Wenn beides existiert und nichts dazu im Text steht: nachfragen
       var twin = formTwin(p);
       var explicit = hint === 'cart' || unitHint === 'vial' || /\b(vials?|fläschchen|flaeschchen|ampullen?)\b/.test(raw.toLowerCase()) ||
-        (codeTyped && codeTyped.s === 'pep');
+        (codeTyped && codeTyped.s === 'pep') || leadExact;
       if (twin && !explicit) {
         var vialP = p.s === 'pep' ? p : twin, cartP = p.s === 'cart' ? p : twin;
         res.code = null; res.status = 'askform'; res.alts = [vialP.c, cartP.c];
