@@ -1002,7 +1002,7 @@
     h += '<div class="sec" style="margin-top:18px"><div class="card"><div class="hero" style="padding:18px 20px 16px">' +
       (R.diffs ? '<div class="rc-badge warn">' + R.diffs + (R.diffs === 1 ? ' Unterschied' : ' Unterschiede') + '</div>' : '<div class="rc-badge ok">✓ Alles stimmt</div>') +
       '<div class="cmp2"><div><span class="l">Deine Berechnung</span><span class="v">' + usd(R.c.end) + '</span></div><div><span class="l">Lieferant</span><span class="v">' + usd(R.theirTotal) + '</span></div></div>' +
-      (Math.abs(delta) > 0.005 ? '<div class="meta ' + (delta > 0 ? 'warnc' : 'okc') + '" style="font-weight:600">Lieferant verlangt ' + usd(Math.abs(delta)) + (delta > 0 ? ' mehr' : ' weniger') + '</div>' : '') +
+      (Math.abs(delta) > 0.005 ? '<div class="meta" style="font-weight:600;color:var(' + (delta > 0 ? '--orange' : '--green') + ')">Lieferant verlangt ' + usd(Math.abs(delta)) + (delta > 0 ? ' mehr' : ' weniger') + '</div>' : '') +
       '</div></div></div>';
     h += '<div class="sec"><div class="card"><div class="rtab head"><div class="rc1">Produkt</div><div class="rc2">Du</div><div class="rc2">Lieferant</div><div class="rc3">±</div></div>';
     R.rows.forEach(function (r) {
