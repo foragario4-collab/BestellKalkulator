@@ -39,6 +39,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
@@ -511,6 +512,39 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public int buildNumber() { return BuildConfig.VERSION_CODE; }
+
+        @JavascriptInterface
+        public void trackDhl(final String id, final String key) {
+            new Thread(() -> {
+                int code = -1;
+                String body = "";
+                HttpURLConnection c = null;
+                try {
+                    String u = "https://api-eu.dhl.com/track/shipments?trackingNumber=" + URLEncoder.encode(id, "UTF-8") + "&language=de";
+                    c = (HttpURLConnection) new URL(u).openConnection();
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(15000);
+                    c.setRequestProperty("Accept", "application/json");
+                    c.setRequestProperty("DHL-API-Key", key == null ? "" : key);
+                    c.setRequestProperty("User-Agent", "BestellKalkulator/1.0");
+                    code = c.getResponseCode();
+                    InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                    if (in != null) {
+                        StringBuilder sb = new StringBuilder();
+                        try (BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                            String line;
+                            while ((line = br.readLine()) != null) sb.append(line);
+                        }
+                        body = sb.toString();
+                    }
+                } catch (Exception e) {
+                    code = -1;
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+                js("window.onTrack&&window.onTrack(" + JSONObject.quote(id) + "," + code + "," + JSONObject.quote(body) + ")");
+            }).start();
+        }
 
         @JavascriptInterface
         public void checkUpdate(boolean manual) { MainActivity.this.checkUpdate(manual); }

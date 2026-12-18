@@ -339,10 +339,15 @@
       h += '<div class="sec"' + (gi === 0 ? ' style="margin-top:22px"' : '') + '><div class="sh">' + esc(k) + '</div><div class="card">';
       groups[k].forEach(function (o) {
         var c = orderCalc(o), r = curRate(o), d = dObj(o.date);
-        var sub = esc(o.persons.length + (o.persons.length === 1 ? ' Person' : ' Personen'));
-        if (c.issues) sub += '<span class="sepd">·</span><span class="warnc">' + c.issues + (c.issues === 1 ? ' Frage' : ' Fragen') + '</span>';
-        if (c.open > 0.005) sub += '<span class="sepd">·</span><span class="warnc">' + eurFmt(c.open) + ' offen</span>';
-        if (o.tracking) sub += '<span class="sepd">·</span>Versendet';
+        var parts = [];
+        if (o.tracking) {
+          var tc = o.trackInfo && o.trackInfo.ok && o.trackInfo.id === trackIdOf(o.tracking) ? trkState(o.trackInfo).color : 'var(--sub)';
+          parts.push('<span style="color:' + tc + ';font-weight:500">' + esc(trackShort(o)) + '</span>');
+        }
+        if (c.issues) parts.push('<span class="warnc">' + c.issues + (c.issues === 1 ? ' Frage' : ' Fragen') + '</span>');
+        if (c.open > 0.005) parts.push('<span class="warnc">' + eurFmt(c.open) + ' offen</span>');
+        if (parts.length < 2) parts.unshift(esc(o.persons.length + (o.persons.length === 1 ? ' Person' : ' Personen')));
+        var sub = parts.slice(0, 2).join('<span class="sepd">·</span>');
         h += '<div class="row tap ind" data-act="openOrder" data-id="' + o.id + '">' +
           '<div class="dtile"><span>' + WDS[d.getDay()] + '</span><b>' + d.getDate() + '</b></div>' +
           '<div class="main"><div class="t">' + esc(o.title || dLong(o.date)) + '</div><div class="tagline">' + sub + '</div></div>' +
@@ -422,20 +427,136 @@
     }
 
     // Sendung
-    h += trackingBlock(o.tracking, 'order');
+    h += trackingBlock(o, 'order');
 
     h += '<div class="sec"><div class="card"><div class="row tap" data-act="deleteOrder"><div class="main"><div class="t red" style="text-align:center">Bestellung löschen</div></div></div></div></div>';
     h += '<div class="spacer"></div>';
     return h;
   }
 
-  function trackingBlock(val, scope) {
+  /* ---------- DHL Sendungsstatus ---------- */
+  var trackBusy = {};
+  function trackIdOf(v) {
+    v = String(v || '').trim(); if (!v) return '';
+    var m = v.match(/[?&](?:tracking-id|piececode|idc|AWB|trackingNumber)=([^&#\s]+)/i);
+    if (m) return decodeURIComponent(m[1]).split(',')[0].replace(/\s+/g, '');
+    if (/^https?:/i.test(v)) { var m2 = v.match(/([A-Z0-9]{10,})\b(?!.*[A-Z0-9]{10,})/i); return m2 ? m2[1] : ''; }
+    return v.replace(/\s+/g, '');
+  }
+  function fetchTrack(target, force) {
+    if (!target || !target.tracking) return;
+    var id = trackIdOf(target.tracking), key = (db.settings.dhlKey || '').trim();
+    if (!id || !key || trackBusy[id]) return;
+    var ti = target.trackInfo;
+    if (!force && ti && ti.id === id && Date.now() - ti.at < 45000) return;
+    trackBusy[id] = true; updateTrackSpin();
+    if (A && A.trackDhl) { A.trackDhl(id, key); return; }
+    fetch('https://api-eu.dhl.com/track/shipments?trackingNumber=' + encodeURIComponent(id) + '&language=de', { headers: { 'DHL-API-Key': key } })
+      .then(function (r) { return r.text().then(function (t) { window.onTrack(id, r.status, t); }); })
+      .catch(function () { window.onTrack(id, -1, ''); });
+  }
+  function updateTrackSpin() {
+    document.querySelectorAll('[data-trkspin]').forEach(function (e) { e.classList.toggle('spin', !!trackBusy[e.dataset.trkspin]); });
+  }
+  function addrOf(loc) { var a = loc && loc.address; return a ? (a.addressLocality || a.countryCode || '') : ''; }
+  window.onTrack = function (id, code, body) {
+    trackBusy[id] = false;
+    var info = { id: id, at: Date.now(), ok: false };
+    if (code === 200) {
+      try {
+        var j = JSON.parse(body), sh = j.shipments && j.shipments[0];
+        if (sh) {
+          var st = sh.status || {};
+          info.ok = true;
+          info.code = st.statusCode || 'unknown';
+          info.text = st.description || st.status || '';
+          info.place = addrOf(st.location);
+          info.ts = st.timestamp || '';
+          info.eta = sh.estimatedTimeOfDelivery || '';
+          info.service = sh.service || '';
+          info.events = (sh.events || []).slice(0, 12).map(function (e) { return { ts: e.timestamp || '', text: e.description || e.status || '', place: addrOf(e.location), code: e.statusCode || '' }; });
+        } else info.err = 'Keine Daten zu dieser Nummer';
+      } catch (e) { info.err = 'Antwort von DHL nicht lesbar'; }
+    } else if (code === 401 || code === 403) info.err = 'DHL-Schlüssel ungültig – bitte in den Einstellungen prüfen';
+    else if (code === 404) info.err = 'DHL kennt diese Nummer (noch) nicht';
+    else if (code === 429) info.err = 'Zu viele Abfragen – bitte später nochmal';
+    else info.err = code === -1 ? 'Keine Verbindung zu DHL' : 'DHL antwortet nicht (Fehler ' + code + ')';
+    db.orders.forEach(function (o) {
+      [o].concat(o.persons).forEach(function (t) {
+        if (t.tracking && trackIdOf(t.tracking) === id) {
+          if (!info.ok && t.trackInfo && t.trackInfo.ok && t.trackInfo.id === id) { t.trackInfo.err = info.err; t.trackInfo.errAt = info.at; }
+          else t.trackInfo = info;
+        }
+      });
+    });
+    save();
+    var ae = document.activeElement;
+    if (state.tab === 'orders' && !sheetOpen && !(ae && /INPUT|TEXTAREA/.test(ae.tagName))) render(true);
+    else updateTrackSpin();
+  };
+  var TRK = {
+    'pre-transit': { label: 'Angekündigt', step: 0, color: 'var(--sub)' },
+    'transit': { label: 'Unterwegs', step: 1, color: 'var(--blue)' },
+    'delivered': { label: 'Zugestellt', step: 3, color: 'var(--green)' },
+    'failure': { label: 'Problem', step: 1, color: 'var(--red)' },
+    'unknown': { label: 'Unbekannt', step: 0, color: 'var(--sub)' }
+  };
+  function trkState(ti) {
+    var m = TRK[ti.code] || TRK.unknown, step = m.step, label = m.label;
+    if (ti.code === 'transit' && /zustell|out for delivery|delivery vehicle|zustellfahrzeug/i.test(ti.text)) { step = 2; label = 'In Zustellung'; }
+    return { step: step, label: label, color: m.color };
+  }
+  function tsFmt(ts) {
+    if (!ts) return '';
+    var d = new Date(ts); if (isNaN(d)) return '';
+    return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '. ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function agoFmt(t) { var m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'gerade eben' : m < 60 ? 'vor ' + m + ' Min.' : m < 1440 ? 'vor ' + Math.round(m / 60) + ' Std.' : 'vor ' + Math.round(m / 1440) + ' Tagen'; }
+  function trackShort(t) {
+    var ti = t && t.trackInfo;
+    if (!t || !t.tracking) return '';
+    if (!ti || !ti.ok || ti.id !== trackIdOf(t.tracking)) return 'Versendet';
+    return trkState(ti).label;
+  }
+  function trackStatusHtml(target, scope) {
+    var id = trackIdOf(target.tracking), ti = target.trackInfo, key = (db.settings.dhlKey || '').trim();
+    if (!id) return '';
+    if (!key) return '<div class="trk-hint tap" data-act="tab" data-tab="settings"><span class="ti-s">' + ICON_TRUCK + '</span><div><b>Sendungsstatus in der App anzeigen</b><small>Dafür einmal den kostenlosen DHL-Schlüssel in den Einstellungen eintragen.</small></div>' + CHEV + '</div>';
+    if (!ti || ti.id !== id) return '<div class="trk-hint"><span class="ti-s"><span data-trkspin="' + esc(id) + '" class="' + (trackBusy[id] ? 'spin' : '') + '" style="display:flex">' + ICON_REFRESH_S + '</span></span><div><b>Status wird geladen …</b><small>' + esc(id) + '</small></div></div>';
+    if (!ti.ok) return '<div class="trk-hint"><span class="ti-s" style="background:var(--tintO);color:var(--orange)">!</span><div><b>Kein Status</b><small>' + esc(ti.err || '') + '</small></div>' +
+      '<button class="blue" data-act="trackRefresh" data-scope="' + scope + '" style="display:flex;flex:none;padding:6px"><span data-trkspin="' + esc(id) + '" class="' + (trackBusy[id] ? 'spin' : '') + '" style="display:flex">' + ICON_REFRESH + '</span></button></div>';
+    var S = trkState(ti);
+    var h = '<div class="trk">' +
+      '<div class="trk-top"><div class="trk-st" style="color:' + S.color + '">' + esc(S.label) + '</div>' +
+      '<button class="blue" data-act="trackRefresh" data-scope="' + scope + '" style="display:flex;padding:4px" aria-label="Aktualisieren"><span data-trkspin="' + esc(id) + '" class="' + (trackBusy[id] ? 'spin' : '') + '" style="display:flex">' + ICON_REFRESH + '</span></button></div>' +
+      '<div class="trk-txt">' + esc(ti.text || '') + '</div>' +
+      '<div class="trk-meta">' + esc([ti.place, tsFmt(ti.ts)].filter(Boolean).join(' · ')) + '</div>';
+    if (ti.code !== 'failure') {
+      h += '<div class="trk-bar">';
+      ['Angekündigt', 'Unterwegs', 'In Zustellung', 'Zugestellt'].forEach(function (lab, i) {
+        h += '<div class="seg' + (i <= S.step ? ' on' : '') + '" style="' + (i <= S.step ? 'background:' + S.color : '') + '"></div>';
+      });
+      h += '</div><div class="trk-labs"><span>Angekündigt</span><span>Unterwegs</span><span>Zustellung</span><span>Zugestellt</span></div>';
+    }
+    if (ti.eta && ti.code !== 'delivered') h += '<div class="trk-meta" style="margin-top:8px">Voraussichtlich: ' + esc(tsFmt(ti.eta) || ti.eta) + '</div>';
+    if (ti.events && ti.events.length > 1) {
+      h += '<details class="trk-ev"><summary>Verlauf (' + ti.events.length + ')</summary>';
+      ti.events.forEach(function (e, i) {
+        h += '<div class="ev' + (i === 0 ? ' first' : '') + '"><span class="dot2"></span><div><b>' + esc(e.text) + '</b><small>' + esc([e.place, tsFmt(e.ts)].filter(Boolean).join(' · ')) + '</small></div></div>';
+      });
+      h += '</details>';
+    }
+    h += '<div class="trk-foot">Aktualisiert ' + esc(agoFmt(ti.at)) + (ti.err ? ' · <span class="warnc">' + esc(ti.err) + '</span>' : '') + '</div></div>';
+    return h;
+  }
+  function trackingBlock(target, scope) {
+    var val = target ? target.tracking : '';
     var has = !!(val && String(val).trim());
-    return '<div class="sec"><div class="sh">Sendung</div><div class="card"><div class="row">' +
+    return '<div class="sec"><div class="sh">Sendung</div><div class="card">' + (has ? trackStatusHtml(target, scope) : '') + '<div class="row">' +
       '<input class="inp" data-inp="tracking" data-scope="' + scope + '" placeholder="DHL-Trackingnummer oder Link" value="' + esc(val || '') + '" autocomplete="off" autocapitalize="characters" spellcheck="false">' +
       '<button class="blue" data-act="pasteTracking" data-scope="' + scope + '" style="font-size:15px;font-weight:500;flex:none' + (has ? ';display:none' : '') + '">Einfügen</button>' +
       '</div><div class="row tap" data-act="openDhl" data-scope="' + scope + '" style="' + (has ? '' : 'opacity:.4;pointer-events:none') + '" data-dhlrow="' + scope + '">' +
-      '<div class="main"><div class="t blue">Sendung bei DHL verfolgen</div></div>' + CHEV + '</div></div></div>';
+      '<div class="main"><div class="t blue">Bei DHL öffnen</div></div>' + CHEV + '</div></div></div>';
   }
 
   /* Eine Person */
@@ -452,7 +573,7 @@
     h += '<div id="poffer">' + offerBlock(o, p) + '</div>';
     h += '<div id="pres">' + personResult(o, p) + '</div>';
     h += '<div id="ppay">' + payBlock(o, p) + '</div>';
-    h += trackingBlock(p.tracking, 'person');
+    h += trackingBlock(p, 'person');
     h += '<div class="sec"><div class="card"><div class="row tap" data-act="deletePerson"><div class="main"><div class="t red" style="text-align:center">Person entfernen</div></div></div></div></div>';
     h += '<div class="spacer"></div>';
     return h;
@@ -922,6 +1043,7 @@
   }
 
   /* ---------- Abgleich mit Lieferanten-Rechnung ---------- */
+  var ICON_TRUCK = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5h11v9h-11zM13.5 9.5h4l3 3v3h-7z"/><circle cx="6.5" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg>';
   var ICON_SCALE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M7 21h10M5 7h14"/><path d="M5 7l-3 7a3.5 3.5 0 0 0 6 0zM19 7l-3 7a3.5 3.5 0 0 0 6 0z"/></svg>';
   function parseMoney(str) {
     str = String(str).replace(/\s/g, '');
@@ -1112,6 +1234,11 @@
     h += '<div class="sec"><div class="card"><div class="row"><div class="main"><div class="t">Eigener Kurs</div><div class="s">Leer lassen = Live-Kurs</div></div>' +
       '<input class="inp" data-inp="manualRate" inputmode="decimal" placeholder="z. B. 0,92" value="' + (db.settings.manual ? esc(String(db.settings.manual).replace('.', ',')) : '') + '" style="text-align:right;width:110px;flex:none"></div></div>' +
       '<div class="sf">Der Live-Kurs ist der offizielle Tageskurs der Europäischen Zentralbank. Er wird beim Öffnen der App und alle 10 Minuten neu geladen. Ohne Internet gilt der zuletzt geladene Kurs.</div></div>' +
+      '<div class="sec"><div class="sh">DHL-Sendungsstatus</div><div class="card"><div class="row"><div class="main"><div class="t">DHL-Schlüssel</div></div>' +
+      '<input class="inp" data-inp="dhlKey" type="password" placeholder="API-Key einfügen" value="' + esc(db.settings.dhlKey || '') + '" autocomplete="off" spellcheck="false" style="text-align:right;width:58%;flex:none"></div>' +
+      '<div class="row tap" data-act="dhlPasteKey"><div class="main"><div class="t blue">Aus Zwischenablage einfügen</div></div></div>' +
+      '<div class="row tap" data-act="dhlPortal"><div class="main"><div class="t blue">Kostenlosen Schlüssel holen</div><div class="s">developer.dhl.com</div></div>' + CHEV + '</div></div>' +
+      '<div class="sf">Damit zeigt die App den Status deiner DHL-Sendungen direkt in der Bestellung. So bekommst du den Schlüssel: auf developer.dhl.com kostenlos registrieren → „Shipment Tracking – Unified“ → „Get Access“ → App anlegen → den „API Key“ kopieren und hier einfügen.</div></div>' +
       '<div class="sec"><div class="sh">Versand</div><div class="card"><div class="row"><div class="main"><div class="t">Versand pro Bestellung</div><div class="s">Für neue Bestellungen</div></div>' +
       '<span class="subc" style="font-size:17px;flex:none">$</span><input class="inp" data-inp="defShip" inputmode="decimal" value="' + esc(numOut(defShip())) + '" placeholder="0" style="text-align:right;width:56px;flex:none"></div></div>' +
       '<div class="sf">In jeder Bestellung kannst du Shipping antippen und einzeln ändern.</div></div>';
@@ -1605,8 +1732,9 @@
       var clip = A && A.paste ? A.paste() : '';
       if (!clip) { toast('Zwischenablage ist leer'); return; }
       var target = el.dataset.scope === 'person' ? ctxPerson() : ctxOrder();
-      target.tracking = clip.trim(); save(); render(true);
+      target.tracking = clip.trim(); save(); render(true); fetchTrack(target, true);
     },
+    trackRefresh: function (el) { var target = el.dataset.scope === 'person' ? ctxPerson() : ctxOrder(); fetchTrack(target, true); },
     openDhl: function (el) {
       var target = el.dataset.scope === 'person' ? ctxPerson() : ctxOrder();
       var u = L.dhlUrl(target && target.tracking); if (u) openUrl(u);
@@ -1687,6 +1815,12 @@
       if (A && A.paste) apply(A.paste());
       else if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(apply).catch(function () { toast('Einfügen nicht möglich'); });
     },
+    dhlPortal: function () { openUrl('https://developer.dhl.com/api-reference/shipment-tracking'); },
+    dhlPasteKey: function () {
+      var clip = A && A.paste ? A.paste() : '';
+      if (!clip) { toast('Zwischenablage ist leer'); return; }
+      db.settings.dhlKey = clip.trim(); save(); render(true); toast('Schlüssel gespeichert');
+    },
     payNew: function () { paySheet(null, false); },
     payAll: function () { paySheet(null, true); },
     payEdit: function (el) { paySheet(el.dataset.id, false); },
@@ -1766,6 +1900,7 @@
       if (btn) { btn.style.opacity = el.value.trim() ? '' : '.4'; btn.style.pointerEvents = el.value.trim() ? '' : 'none'; }
       var pb = document.querySelector('[data-act="pasteTracking"][data-scope="' + el.dataset.scope + '"]');
       if (pb) pb.style.display = el.value.trim() ? 'none' : '';
+      clearTimeout(window.__trkT); window.__trkT = setTimeout(function () { if (trackIdOf(target.tracking).length >= 8) fetchTrack(target, true); }, 1200);
 
     } else if (k === 'ship') {
       var o2 = ctxOrder(); if (!o2) return;
@@ -1774,6 +1909,8 @@
       var a = findAdj(el.dataset.scope, el.dataset.id); if (!a) return;
       if (k === 'adjLabel') a.label = el.value; else a.amt = Math.abs(numIn(el.value));
       save(true); updateTotals();
+    } else if (k === 'dhlKey') {
+      db.settings.dhlKey = el.value.trim(); save(true);
     } else if (k === 'defShip') {
       db.settings.shipping = el.value.trim() === '' ? 50 : numIn(el.value); save(true);
     } else if (k === 'rtext') {
@@ -1798,6 +1935,11 @@
 
   function autosize(ta) { ta.style.height = 'auto'; ta.style.height = Math.max(120, ta.scrollHeight + 2) + 'px'; }
   function afterRender() {
+    if (state.tab === 'orders') {
+      var tt = top();
+      if (tt.v === 'order') fetchTrack(findOrder(tt.id));
+      if (tt.v === 'person') { var po = findOrder(tt.oid); fetchTrack(findPerson(po, tt.pid)); }
+    }
     var ta = document.getElementById('ptext'); if (ta) autosize(ta);
     var rt = document.getElementById('rtext'); if (rt) autosize(rt);
   }
