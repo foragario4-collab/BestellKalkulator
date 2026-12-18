@@ -462,6 +462,7 @@
     document.querySelectorAll('[data-trkspin]').forEach(function (e) { e.classList.toggle('spin', !!trackBusy[e.dataset.trkspin]); });
   }
   function addrOf(loc) { var a = loc && loc.address; return a ? (a.addressLocality || a.countryCode || '') : ''; }
+  function ccOf(loc) { var a = loc && loc.address; return a ? String(a.countryCode || '').toUpperCase() : ''; }
   /* Antwort von dhl.de (Paket Deutschland) ins gleiche Format bringen */
   function parseDhlDe(body, info) {
     var j = JSON.parse(body), sd = j.sendungen && j.sendungen[0] && j.sendungen[0].sendungsdetails;
@@ -477,7 +478,7 @@
     info.code = sd.istZugestellt || (max && f >= max) ? 'delivered' : (sv.farbe === 'red' || /problem|fehl|nicht zugestellt/i.test(info.text)) ? 'failure' : f > 0 ? 'transit' : 'pre-transit';
     var zu = sd.zustellung || {};
     info.eta = zu.zustellzeitfensterBis || zu.zustellzeitfensterVon || '';
-    info.events = evs.slice(0, 12);
+    info.events = evs.slice(0, 20);
     info.src = 'dhl.de';
   }
   window.onTrack = function (id, code, body, src) {
@@ -497,7 +498,9 @@
           info.ts = st.timestamp || '';
           info.eta = sh.estimatedTimeOfDelivery || '';
           info.service = sh.service || '';
-          info.events = (sh.events || []).slice(0, 12).map(function (e) { return { ts: e.timestamp || '', text: e.description || e.status || '', place: addrOf(e.location), code: e.statusCode || '' }; });
+          info.dest = ccOf(sh.destination); info.origin = ccOf(sh.origin);
+          info.cc = ccOf(st.location);
+          info.events = (sh.events || []).slice(0, 20).map(function (e) { return { ts: e.timestamp || '', text: e.description || e.status || '', place: addrOf(e.location), cc: ccOf(e.location), code: e.statusCode || '' }; });
         } else info.err = 'Keine Daten zu dieser Nummer';
       } catch (e) { info.err = 'Antwort von DHL nicht lesbar'; }
     } else if (code === 401 || code === 403) info.err = 'DHL-Schlüssel ungültig – bitte in den Einstellungen prüfen';
@@ -521,14 +524,39 @@
   var TRK = {
     'pre-transit': { label: 'Angekündigt', step: 0, color: 'var(--sub)' },
     'transit': { label: 'Unterwegs', step: 1, color: 'var(--blue)' },
-    'delivered': { label: 'Zugestellt', step: 3, color: 'var(--green)' },
+    'delivered': { label: 'Zugestellt', step: 4, color: 'var(--green)' },
     'failure': { label: 'Problem', step: 1, color: 'var(--red)' },
     'unknown': { label: 'Unbekannt', step: 0, color: 'var(--sub)' }
   };
+  var TRK_LABS = ['Angekündigt', 'Unterwegs', 'Zielland', 'Zustellung', 'Zugestellt'];
+  var RX_HOME = /austria|österreich|oesterreich|\bAT\b|wien|vienna|graz|linz|salzburg|innsbruck|klagenfurt|st\.? ?pölten|wels|villach/i;
+  var RX_ARRIVE = /zielland|bestimmungsland|destination country|country of destination|arrived at (?:the )?destination|eingang im ziel|im ziel(?:land|gebiet)? eingetroffen|import/i;
+  var RX_CUSTOMS = /zoll|customs|clearance|verzoll|einfuhr/i;
+  var RX_CLEARED = /freigegeben|abgeschlossen|cleared|released|complete/i;
+  var RX_OUT = /in zustellung|zustellfahrzeug|zur zustellung|out for delivery|with delivery courier|delivery vehicle|wird heute zugestellt/i;
+  var RX_PICK = /abgeholt|picked up|eingeliefert|übernommen|processed at .*(origin)|shipment information received/i;
+  /* Liegt dieses Ereignis schon im Zielland? */
+  function evArrived(ti, e) {
+    var dest = ti.dest || 'AT';
+    if (e.cc) return e.cc === dest && ti.origin !== dest;
+    if (RX_ARRIVE.test(e.text)) return true;
+    return dest === 'AT' && RX_HOME.test(e.place || '');
+  }
   function trkState(ti) {
     var m = TRK[ti.code] || TRK.unknown, step = m.step, label = m.label;
-    if (ti.code === 'transit' && /zustell|out for delivery|delivery vehicle|zustellfahrzeug/i.test(ti.text)) { step = 2; label = 'In Zustellung'; }
-    return { step: step, label: label, color: m.color };
+    if (ti.code === 'delivered' || ti.code === 'failure') return { step: step, label: label, color: m.color };
+    var evs = (ti.events && ti.events.length) ? ti.events : [{ text: ti.text || '', place: ti.place || '', cc: ti.cc || '' }];
+    var last = evs[0], lastTxt = ti.text || last.text || '';
+    var arrived = evs.some(function (e) { return evArrived(ti, e); });
+    if (RX_OUT.test(lastTxt)) { step = 3; label = 'In Zustellung'; }
+    else if (arrived) {
+      step = 2; label = 'Im Zielland eingetroffen';
+      if (RX_CUSTOMS.test(lastTxt)) label = RX_CLEARED.test(lastTxt) ? 'Verzollt' : 'Beim Zoll';
+    } else if (ti.code === 'transit' || evs.length > 1) {
+      step = Math.max(step, 1);
+      label = RX_CUSTOMS.test(lastTxt) ? 'Beim Zoll (Ausfuhr)' : RX_PICK.test(lastTxt) && evs.length <= 2 ? 'Abgeholt' : 'Unterwegs';
+    }
+    return { step: step, label: label, color: m.color === 'var(--sub)' && step > 0 ? 'var(--blue)' : m.color };
   }
   function tsFmt(ts) {
     if (!ts) return '';
@@ -557,10 +585,10 @@
       '<div class="trk-meta">' + esc([ti.place, tsFmt(ti.ts)].filter(Boolean).join(' · ')) + '</div>';
     if (ti.code !== 'failure') {
       h += '<div class="trk-bar">';
-      ['Angekündigt', 'Unterwegs', 'In Zustellung', 'Zugestellt'].forEach(function (lab, i) {
+      TRK_LABS.forEach(function (lab, i) {
         h += '<div class="seg' + (i <= S.step ? ' on' : '') + '" style="' + (i <= S.step ? 'background:' + S.color : '') + '"></div>';
       });
-      h += '</div><div class="trk-labs"><span>Angekündigt</span><span>Unterwegs</span><span>Zustellung</span><span>Zugestellt</span></div>';
+      h += '</div><div class="trk-labs">' + TRK_LABS.map(function (l, i) { return '<span' + (i === S.step ? ' class="cur"' : '') + '>' + l + '</span>'; }).join('') + '</div>';
     }
     if (ti.eta && ti.code !== 'delivered') h += '<div class="trk-meta" style="margin-top:8px">Voraussichtlich: ' + esc(tsFmt(ti.eta) || ti.eta) + '</div>';
     if (ti.events && ti.events.length > 1) {
