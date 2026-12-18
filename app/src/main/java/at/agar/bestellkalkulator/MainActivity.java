@@ -15,6 +15,8 @@ import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -41,6 +43,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 
 public class MainActivity extends Activity {
 
@@ -49,6 +52,14 @@ public class MainActivity extends Activity {
     private float density = 1f;
     private int navBottomPx = 0;
     private boolean pageReady = false;
+
+    /* Sendungsstatus ohne Schlüssel: DHL-Seite unsichtbar im Hintergrund öffnen */
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ArrayDeque<String> trkQueue = new ArrayDeque<>();
+    private WebView trkWeb;
+    private String trkId;
+    private int trkStage;
+    private Runnable trkTimeout;
     private static MainActivity instance;
     private volatile boolean downloading = false;
 
@@ -212,6 +223,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        trkQueue.clear();
+        trackWebCleanup();
         if (instance == this) instance = null;
         super.onDestroy();
     }
@@ -368,6 +381,100 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static final String JS_COM =
+        "(function(){var id=%s;" +
+        "fetch('/utapi?trackingNumber='+encodeURIComponent(id)+'&language=de&source=tt&inputsource=marketingstage&requesterCountryCode=AT',{credentials:'include',headers:{'Accept':'application/json'}})" +
+        ".then(function(r){return r.text().then(function(t){TrkBridge.done(r.status,t,'com');});})" +
+        ".catch(function(e){TrkBridge.done(-1,''+e,'com');});})();";
+    private static final String JS_DE =
+        "(function(){var id=%s;" +
+        "fetch('/int-verfolgen/data/search?piececode='+encodeURIComponent(id)+'&language=de',{credentials:'include',headers:{'Accept':'application/json'}})" +
+        ".then(function(r){return r.text().then(function(t){TrkBridge.done(r.status,t,'de');});})" +
+        ".catch(function(e){TrkBridge.done(-1,''+e,'de');});})();";
+
+    private void trackWebEnqueue(String id) {
+        if (id == null || id.isEmpty()) return;
+        if (id.equals(trkId) || trkQueue.contains(id)) return;
+        trkQueue.add(id);
+        if (trkId == null) trackWebNext();
+    }
+
+    @SuppressWarnings("SetJavaScriptEnabled")
+    private void trackWebNext() {
+        trackWebCleanup();
+        trkId = trkQueue.poll();
+        if (trkId == null) return;
+        trkStage = 0;
+        trkWeb = new WebView(this);
+        WebSettings s = trkWeb.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        String ua = s.getUserAgentString();
+        if (ua != null) s.setUserAgentString(ua.replace("; wv", "").replace("Version/4.0 ", ""));
+        trkWeb.setAlpha(0.01f);
+        root.addView(trkWeb, 0, new FrameLayout.LayoutParams(4, 4));
+        final String id = trkId;
+        trkWeb.addJavascriptInterface(new Object() {
+            @JavascriptInterface
+            public void done(int code, String body, String src) {
+                ui.post(() -> trackWebResult(id, code, body, src));
+            }
+        }, "TrkBridge");
+        trkWeb.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) { return false; }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (!id.equals(trkId) || url == null) return;
+                if (trkStage == 0 && url.contains("dhl.com")) {
+                    trkStage = 1;
+                    ui.postDelayed(() -> { if (id.equals(trkId) && trkWeb != null) trkWeb.evaluateJavascript(String.format(JS_COM, JSONObject.quote(id)), null); }, 1500);
+                } else if (trkStage == 2 && url.contains("dhl.de")) {
+                    trkStage = 3;
+                    ui.postDelayed(() -> { if (id.equals(trkId) && trkWeb != null) trkWeb.evaluateJavascript(String.format(JS_DE, JSONObject.quote(id)), null); }, 1500);
+                }
+            }
+        });
+        trkTimeout = () -> { if (id.equals(trkId)) trackWebResult(id, -3, "", "timeout"); };
+        ui.postDelayed(trkTimeout, 40000);
+        trkWeb.loadUrl("https://www.dhl.com/at-de/home/tracking/tracking-parcel.html?submit=1&tracking-id=" + Uri.encode(id));
+    }
+
+    private void trackWebResult(String id, int code, String body, String src) {
+        if (!id.equals(trkId)) return;
+        boolean json = body != null && body.trim().startsWith("{");
+        if ("com".equals(src)) {
+            if (code == 200 && json && body.contains("shipments")) { deliverTrack(id, 200, body, "com"); trackWebNext(); return; }
+            // zweiter Versuch: dhl.de
+            trkStage = 2;
+            if (trkWeb != null) trkWeb.loadUrl("https://www.dhl.de/de/privatkunden/pakete-empfangen/verfolgen.html?piececode=" + Uri.encode(id));
+            return;
+        }
+        if ("de".equals(src) && code == 200 && json) { deliverTrack(id, 200, body, "de"); trackWebNext(); return; }
+        deliverTrack(id, code == 404 ? 404 : -3, "", src);
+        trackWebNext();
+    }
+
+    private void deliverTrack(String id, int code, String body, String src) {
+        if (web == null || !pageReady) return;
+        web.evaluateJavascript("window.onTrack&&window.onTrack(" + JSONObject.quote(id) + "," + code + "," + JSONObject.quote(body == null ? "" : body) + "," + JSONObject.quote(src) + ")", null);
+    }
+
+    private void trackWebCleanup() {
+        if (trkTimeout != null) { ui.removeCallbacks(trkTimeout); trkTimeout = null; }
+        if (trkWeb != null) {
+            try {
+                root.removeView(trkWeb);
+                trkWeb.stopLoading();
+                trkWeb.removeJavascriptInterface("TrkBridge");
+                trkWeb.destroy();
+            } catch (Exception ignored) { }
+            trkWeb = null;
+        }
+        trkId = null;
+    }
+
     /* ---------- Speicher ---------- */
 
     private File dataFile() { return new File(getFilesDir(), "data.json"); }
@@ -512,6 +619,9 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public int buildNumber() { return BuildConfig.VERSION_CODE; }
+
+        @JavascriptInterface
+        public void trackWeb(final String id) { ui.post(() -> trackWebEnqueue(id)); }
 
         @JavascriptInterface
         public void trackDhl(final String id, final String key) {

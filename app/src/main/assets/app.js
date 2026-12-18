@@ -446,10 +446,13 @@
   function fetchTrack(target, force) {
     if (!target || !target.tracking) return;
     var id = trackIdOf(target.tracking), key = (db.settings.dhlKey || '').trim();
-    if (!id || !key || trackBusy[id]) return;
+    if (!id || trackBusy[id]) return;
+    if (!key && !(A && A.trackWeb)) return;
     var ti = target.trackInfo;
     if (!force && ti && ti.id === id && Date.now() - ti.at < 45000) return;
     trackBusy[id] = true; updateTrackSpin();
+    setTimeout(function () { if (trackBusy[id]) { trackBusy[id] = false; updateTrackSpin(); } }, 60000);
+    if (!key) { A.trackWeb(id); return; }
     if (A && A.trackDhl) { A.trackDhl(id, key); return; }
     fetch('https://api-eu.dhl.com/track/shipments?trackingNumber=' + encodeURIComponent(id) + '&language=de', { headers: { 'DHL-API-Key': key } })
       .then(function (r) { return r.text().then(function (t) { window.onTrack(id, r.status, t); }); })
@@ -459,10 +462,30 @@
     document.querySelectorAll('[data-trkspin]').forEach(function (e) { e.classList.toggle('spin', !!trackBusy[e.dataset.trkspin]); });
   }
   function addrOf(loc) { var a = loc && loc.address; return a ? (a.addressLocality || a.countryCode || '') : ''; }
-  window.onTrack = function (id, code, body) {
+  /* Antwort von dhl.de (Paket Deutschland) ins gleiche Format bringen */
+  function parseDhlDe(body, info) {
+    var j = JSON.parse(body), sd = j.sendungen && j.sendungen[0] && j.sendungen[0].sendungsdetails;
+    if (!sd) { info.err = (j.sendungen && j.sendungen[0] && j.sendungen[0].sendungsinfo && j.sendungen[0].sendungsinfo.sendungsrichtung) ? 'Noch keine Daten' : 'DHL kennt diese Nummer (noch) nicht'; return; }
+    var sv = sd.sendungsverlauf || {};
+    var evs = (sv.events || []).map(function (e) { return { ts: e.datum || '', text: e.status || e.ruecksendung || '', place: e.ort || '', code: '' }; });
+    evs.sort(function (a, b) { return String(b.ts).localeCompare(String(a.ts)); });
+    info.ok = true;
+    info.text = sv.aktuellerStatus || sv.kurzStatus || (evs[0] && evs[0].text) || '';
+    info.ts = sv.datumAktuellerStatus || (evs[0] && evs[0].ts) || '';
+    info.place = evs[0] ? evs[0].place : '';
+    var f = Number(sv.fortschritt) || 0, max = Number(sv.maximalFortschritt) || 5;
+    info.code = sd.istZugestellt || (max && f >= max) ? 'delivered' : (sv.farbe === 'red' || /problem|fehl|nicht zugestellt/i.test(info.text)) ? 'failure' : f > 0 ? 'transit' : 'pre-transit';
+    var zu = sd.zustellung || {};
+    info.eta = zu.zustellzeitfensterBis || zu.zustellzeitfensterVon || '';
+    info.events = evs.slice(0, 12);
+    info.src = 'dhl.de';
+  }
+  window.onTrack = function (id, code, body, src) {
     trackBusy[id] = false;
     var info = { id: id, at: Date.now(), ok: false };
-    if (code === 200) {
+    if (code === 200 && src === 'de') {
+      try { parseDhlDe(body, info); } catch (e) { info.err = 'Antwort von DHL nicht lesbar'; }
+    } else if (code === 200) {
       try {
         var j = JSON.parse(body), sh = j.shipments && j.shipments[0];
         if (sh) {
@@ -480,6 +503,7 @@
     } else if (code === 401 || code === 403) info.err = 'DHL-Schlüssel ungültig – bitte in den Einstellungen prüfen';
     else if (code === 404) info.err = 'DHL kennt diese Nummer (noch) nicht';
     else if (code === 429) info.err = 'Zu viele Abfragen – bitte später nochmal';
+    else if (code === -3) info.err = 'Status konnte nicht von der DHL-Seite gelesen werden';
     else info.err = code === -1 ? 'Keine Verbindung zu DHL' : 'DHL antwortet nicht (Fehler ' + code + ')';
     db.orders.forEach(function (o) {
       [o].concat(o.persons).forEach(function (t) {
@@ -521,7 +545,7 @@
   function trackStatusHtml(target, scope) {
     var id = trackIdOf(target.tracking), ti = target.trackInfo, key = (db.settings.dhlKey || '').trim();
     if (!id) return '';
-    if (!key) return '<div class="trk-hint tap" data-act="tab" data-tab="settings"><span class="ti-s">' + ICON_TRUCK + '</span><div><b>Sendungsstatus in der App anzeigen</b><small>Dafür einmal den kostenlosen DHL-Schlüssel in den Einstellungen eintragen.</small></div>' + CHEV + '</div>';
+    if (!key && !(A && A.trackWeb)) return '<div class="trk-hint tap" data-act="tab" data-tab="settings"><span class="ti-s">' + ICON_TRUCK + '</span><div><b>Sendungsstatus in der App anzeigen</b><small>Dafür einmal den kostenlosen DHL-Schlüssel in den Einstellungen eintragen.</small></div>' + CHEV + '</div>';
     if (!ti || ti.id !== id) return '<div class="trk-hint"><span class="ti-s"><span data-trkspin="' + esc(id) + '" class="' + (trackBusy[id] ? 'spin' : '') + '" style="display:flex">' + ICON_REFRESH_S + '</span></span><div><b>Status wird geladen …</b><small>' + esc(id) + '</small></div></div>';
     if (!ti.ok) return '<div class="trk-hint"><span class="ti-s" style="background:var(--tintO);color:var(--orange)">!</span><div><b>Kein Status</b><small>' + esc(ti.err || '') + '</small></div>' +
       '<button class="blue" data-act="trackRefresh" data-scope="' + scope + '" style="display:flex;flex:none;padding:6px"><span data-trkspin="' + esc(id) + '" class="' + (trackBusy[id] ? 'spin' : '') + '" style="display:flex">' + ICON_REFRESH + '</span></button></div>';
@@ -1235,10 +1259,10 @@
       '<input class="inp" data-inp="manualRate" inputmode="decimal" placeholder="z. B. 0,92" value="' + (db.settings.manual ? esc(String(db.settings.manual).replace('.', ',')) : '') + '" style="text-align:right;width:110px;flex:none"></div></div>' +
       '<div class="sf">Der Live-Kurs ist der offizielle Tageskurs der Europäischen Zentralbank. Er wird beim Öffnen der App und alle 10 Minuten neu geladen. Ohne Internet gilt der zuletzt geladene Kurs.</div></div>' +
       '<div class="sec"><div class="sh">DHL-Sendungsstatus</div><div class="card"><div class="row"><div class="main"><div class="t">DHL-Schlüssel</div></div>' +
-      '<input class="inp" data-inp="dhlKey" type="password" placeholder="API-Key einfügen" value="' + esc(db.settings.dhlKey || '') + '" autocomplete="off" spellcheck="false" style="text-align:right;width:58%;flex:none"></div>' +
+      '<input class="inp" data-inp="dhlKey" type="password" placeholder="optional" value="' + esc(db.settings.dhlKey || '') + '" autocomplete="off" spellcheck="false" style="text-align:right;width:58%;flex:none"></div>' +
       '<div class="row tap" data-act="dhlPasteKey"><div class="main"><div class="t blue">Aus Zwischenablage einfügen</div></div></div>' +
       '<div class="row tap" data-act="dhlPortal"><div class="main"><div class="t blue">Kostenlosen Schlüssel holen</div><div class="s">developer.dhl.com</div></div>' + CHEV + '</div></div>' +
-      '<div class="sf">Damit zeigt die App den Status deiner DHL-Sendungen direkt in der Bestellung. So bekommst du den Schlüssel: auf developer.dhl.com kostenlos registrieren → „Shipment Tracking – Unified“ → „Get Access“ → App anlegen → den „API Key“ kopieren und hier einfügen.</div></div>' +
+      '<div class="sf">Freiwillig. Ohne Schlüssel liest die App den Status im Hintergrund von der DHL-Website. Mit Schlüssel geht es über die offizielle DHL-Schnittstelle – das ist zuverlässiger. So bekommst du ihn: auf developer.dhl.com kostenlos registrieren → „Shipment Tracking – Unified“ → „Get Access“ → App anlegen → „API Key“ kopieren und hier einfügen.</div></div>' +
       '<div class="sec"><div class="sh">Versand</div><div class="card"><div class="row"><div class="main"><div class="t">Versand pro Bestellung</div><div class="s">Für neue Bestellungen</div></div>' +
       '<span class="subc" style="font-size:17px;flex:none">$</span><input class="inp" data-inp="defShip" inputmode="decimal" value="' + esc(numOut(defShip())) + '" placeholder="0" style="text-align:right;width:56px;flex:none"></div></div>' +
       '<div class="sf">In jeder Bestellung kannst du Shipping antippen und einzeln ändern.</div></div>';
