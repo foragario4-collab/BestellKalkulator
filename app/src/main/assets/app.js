@@ -320,6 +320,7 @@
   /* Bestellungen */
   function vOrders() {
     var h = navBar('', 'Bestellungen', '<button class="act" data-act="newOrder" aria-label="Neue Bestellung">' + ICON_PLUS + '</button>');
+    h += ptrHtml();
     h += '<div class="lt">Bestellungen</div>';
     h += '<div style="padding:0 0 0 0">' + rateLine() + '</div>';
     if (!db.orders.length) {
@@ -342,12 +343,18 @@
         var parts = [];
         if (o.tracking) {
           var tc = o.trackInfo && o.trackInfo.ok && o.trackInfo.id === trackIdOf(o.tracking) ? trkState(o.trackInfo).color : 'var(--sub)';
-          parts.push('<span style="color:' + tc + ';font-weight:500">' + esc(trackShort(o)) + '</span>');
+          parts.push('<span class="trs" style="color:' + tc + ';font-weight:500">' + esc(trackShort(o)) + '</span>');
         }
         if (c.issues) parts.push('<span class="warnc">' + c.issues + (c.issues === 1 ? ' Frage' : ' Fragen') + '</span>');
         if (c.open > 0.005) parts.push('<span class="warnc">' + eurFmt(c.open) + ' offen</span>');
-        if (parts.length < 2) parts.unshift(esc(o.persons.length + (o.persons.length === 1 ? ' Person' : ' Personen')));
-        var sub = parts.slice(0, 2).join('<span class="sepd">·</span>');
+        var sub;
+        if (o.tracking) {
+          var rest = parts.slice(1, 3);
+          sub = parts[0] + '</div><div class="tagline">' + (rest.length ? rest.join('<span class="sepd">·</span>') : esc(o.persons.length + (o.persons.length === 1 ? ' Person' : ' Personen')));
+        } else {
+          if (parts.length < 2) parts.unshift(esc(o.persons.length + (o.persons.length === 1 ? ' Person' : ' Personen')));
+          sub = parts.slice(0, 2).join('<span class="sepd">·</span>');
+        }
         h += '<div class="row tap ind" data-act="openOrder" data-id="' + o.id + '">' +
           '<div class="dtile"><span>' + WDS[d.getDay()] + '</span><b>' + d.getDate() + '</b></div>' +
           '<div class="main"><div class="t">' + esc(o.title || dLong(o.date)) + '</div><div class="tagline">' + sub + '</div></div>' +
@@ -568,7 +575,8 @@
     var ti = t && t.trackInfo;
     if (!t || !t.tracking) return '';
     if (!ti || !ti.ok || ti.id !== trackIdOf(t.tracking)) return 'Versendet';
-    return trkState(ti).label;
+    var l = trkState(ti).label;
+    return { 'Im Zielland eingetroffen': 'Im Zielland', 'Beim Zoll (Ausfuhr)': 'Beim Zoll' }[l] || l;
   }
   function trackStatusHtml(target, scope) {
     var id = trackIdOf(target.tracking), ti = target.trackInfo, key = (db.settings.dhlKey || '').trim();
@@ -1995,6 +2003,76 @@
     var ta = document.getElementById('ptext'); if (ta) autosize(ta);
     var rt = document.getElementById('rtext'); if (rt) autosize(rt);
   }
+  /* ---------- Zum Aktualisieren herunterziehen (Hauptbildschirm) ---------- */
+  var ptr = { dist: 0, busy: false, y0: -1, armed: false, t0: 0 };
+  var PTR_MAX = 64;
+  function ptrSpinner() {
+    var h = '<svg class="ptr-sp" viewBox="0 0 28 28" width="28" height="28">';
+    for (var i = 0; i < 8; i++) h += '<rect x="12.75" y="2.5" width="2.5" height="7" rx="1.25" fill="currentColor" transform="rotate(' + (i * 45) + ' 14 14)" data-k="' + i + '"/>';
+    return h + '</svg>';
+  }
+  function ptrHtml() {
+    var hgt = ptr.busy ? 52 : ptr.dist;
+    return '<div id="ptr" class="' + (ptr.busy ? 'busy' : '') + '" style="height:' + hgt + 'px"><div class="ptr-in">' + ptrSpinner() + '</div></div>';
+  }
+  function ptrPaint() {
+    var el = document.getElementById('ptr'); if (!el) return;
+    el.classList.toggle('busy', ptr.busy);
+    el.classList.toggle('drag', !ptr.busy && ptr.y0 >= 0);
+    el.style.height = (ptr.busy ? 52 : ptr.dist) + 'px';
+    var prog = Math.min(1, ptr.dist / PTR_MAX);
+    el.querySelectorAll('rect').forEach(function (r) {
+      var k = +r.getAttribute('data-k');
+      r.style.opacity = ptr.busy ? '' : (prog * 8 > k ? (0.25 + 0.6 * (k / 8)) : 0);
+    });
+  }
+  function ptrOn() { return state.tab === 'orders' && top().v === 'orders' && !sheetOpen; }
+  function ptrRefresh() {
+    ptr.busy = true; ptr.t0 = Date.now(); ptrPaint();
+    try { if (navigator.vibrate) navigator.vibrate(10); } catch (e) { }
+    if (!db.settings.manual) fetchRate();
+    var seen = {};
+    db.orders.forEach(function (o) {
+      [o].concat(o.persons || []).forEach(function (t) {
+        var id = t.tracking && trackIdOf(t.tracking);
+        if (id && !seen[id]) { seen[id] = 1; fetchTrack(t, true); }
+      });
+    });
+    (function wait() {
+      var busy = rateLoading || Object.keys(trackBusy).some(function (k) { return trackBusy[k]; });
+      var el = Date.now() - ptr.t0;
+      if ((busy && el < 20000) || el < 700) { setTimeout(wait, 250); return; }
+      ptr.busy = false; ptr.dist = 0;
+      var p = document.getElementById('ptr');
+      if (p) { p.classList.remove('busy'); p.style.height = '0px'; }
+      if (ptrOn()) setTimeout(function () { if (!ptr.busy && ptr.y0 < 0 && ptrOn()) render(true); }, 320);
+    })();
+  }
+  document.addEventListener('touchstart', function (e) {
+    if (ptr.busy || !ptrOn() || window.scrollY > 0 || e.touches.length !== 1) { ptr.y0 = -1; return; }
+    ptr.y0 = e.touches[0].clientY; ptr.dist = 0; ptr.armed = false;
+  }, { passive: true });
+  document.addEventListener('touchmove', function (e) {
+    if (ptr.y0 < 0 || ptr.busy) return;
+    var dy = e.touches[0].clientY - ptr.y0;
+    if (dy <= 0 || window.scrollY > 0) { if (ptr.dist) { ptr.dist = 0; ptrPaint(); } if (dy < -6) ptr.y0 = -1; return; }
+    if (e.cancelable) e.preventDefault();
+    ptr.dist = Math.round(130 * (1 - Math.exp(-dy / 190)));
+    var arm = ptr.dist >= PTR_MAX;
+    if (arm && !ptr.armed) { try { if (navigator.vibrate) navigator.vibrate(8); } catch (err) { } }
+    ptr.armed = arm;
+    ptrPaint();
+  }, { passive: false });
+  function ptrEnd() {
+    if (ptr.y0 < 0) return;
+    ptr.y0 = -1;
+    if (ptr.busy) return;
+    if (ptr.armed) { ptr.armed = false; ptrRefresh(); }
+    else { ptr.dist = 0; ptrPaint(); }
+  }
+  document.addEventListener('touchend', ptrEnd, { passive: true });
+  document.addEventListener('touchcancel', ptrEnd, { passive: true });
+
   function onScroll() {
     var n = document.getElementById('nav');
     if (n) n.classList.toggle('scrolled', window.scrollY > 30);

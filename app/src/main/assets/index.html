@@ -86,6 +86,7 @@ html.dark .dtile{background:var(--card2);box-shadow:none}
 .dtile span{font-size:10px;color:var(--red);text-transform:uppercase;font-weight:600;letter-spacing:.02em;line-height:1}
 .dtile b{font-family:"InterDisplayApp","InterApp",sans-serif;font-size:22px;line-height:1;font-weight:700;margin-top:3px;letter-spacing:-.02em}
 .avatar{width:38px;height:38px;border-radius:50%;background:linear-gradient(180deg,#A7ACB9,#858A98);color:#fff;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;font-size:15px;letter-spacing:.01em}
+.tagline>span{flex:none}.tagline>span.trs{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .tagline{font-size:14px;color:var(--sub);margin-top:2px;display:flex;align-items:center;gap:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .warnc{color:var(--orange)} .okc{color:var(--green)}
 
@@ -349,6 +350,14 @@ body.shopmode #app{padding-bottom:calc(20px + var(--nb))}
 .paybar .l{font-size:12px;color:var(--sub);text-transform:uppercase;letter-spacing:.02em}
 .paybar .v{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
 .stepper span{min-width:40px;text-align:center;font-size:18px;font-weight:600}
+#ptr{overflow:hidden;display:flex;align-items:center;justify-content:center;transition:height .3s cubic-bezier(.2,.9,.25,1)}
+#ptr.drag{transition:none}
+#ptr .ptr-in{color:var(--sub);display:flex}
+#ptr rect{transition:opacity .12s}
+#ptr.busy .ptr-sp{animation:ptrspin .9s steps(8) infinite}
+#ptr.busy rect{opacity:1}
+#ptr.busy rect[data-k="0"]{opacity:1}#ptr.busy rect[data-k="1"]{opacity:.22}#ptr.busy rect[data-k="2"]{opacity:.28}#ptr.busy rect[data-k="3"]{opacity:.36}#ptr.busy rect[data-k="4"]{opacity:.46}#ptr.busy rect[data-k="5"]{opacity:.58}#ptr.busy rect[data-k="6"]{opacity:.72}#ptr.busy rect[data-k="7"]{opacity:.86}
+@keyframes ptrspin{to{transform:rotate(360deg)}}
 .spin{animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 </style>
