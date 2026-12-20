@@ -42,6 +42,19 @@
     if (later) saveT = setTimeout(saveNow, 400); else saveNow();
   }
 
+  /* ---------- Kataloge ---------- */
+  var CAT_WWB = { id: 'wwb', name: 'WWB China', sub: 'Stand 11-23', builtin: true };
+  if (!Array.isArray(db.catalogs)) db.catalogs = [];
+  function catList() { return [CAT_WWB].concat(db.catalogs); }
+  function catById(id) {
+    if (!id || id === 'wwb') return CAT_WWB;
+    for (var i = 0; i < db.catalogs.length; i++) if (db.catalogs[i].id === id) return db.catalogs[i];
+    return CAT_WWB;
+  }
+  function catOf(o) { return catById(o && o.cat); }
+  function useCat(c) { c = c || CAT_WWB; L.useCatalog(c.id, c.builtin ? null : c.products); return c; }
+  function catCount(c) { return c.builtin ? (window.PRODUCTS || []).length : (c.products || []).length; }
+
   /* ---------- Helfer ---------- */
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
@@ -209,6 +222,7 @@
   }
   function personCalc(p, o) {
     if (!o) o = findOrderOf(p);
+    useCat(catOf(o));
     var items = personItems(p, o);
     var offers = tierOffers(items, o), force = {}, dec = p.tierDec || {};
     offers.forEach(function (f) { f.dec = dec[f.code] || null; if (f.dec === 'yes') force[f.code] = true; });
@@ -248,6 +262,7 @@
   function numIn(v) { var x = parseFloat(String(v).replace(/\s/g, '').replace(',', '.')); return isNaN(x) ? 0 : x; }
   function numOut(x) { return x ? String(L.round2(x)).replace('.', ',') : ''; }
   function orderCalc(o) {
+    useCat(catOf(o));
     var all = [], persons = [], sum = 0, issues = 0;
     o.persons.forEach(function (p) {
       var c = personCalc(p, o);
@@ -287,9 +302,14 @@
   }
 
   /* ---------- Rendern ---------- */
+  function renderCat() {
+    if (state.tab === 'prices') return catById(state.priceCat);
+    if (state.tab === 'orders') { var t = top(), id = t.id || t.oid; if (id && t.v !== 'orders') return catOf(findOrder(id)); }
+    return CAT_WWB;
+  }
   function render(keepScroll) {
     var y = window.scrollY;
-    var html;
+    var html, rc = useCat(renderCat());
     if (state.tab === 'prices') html = vPrices();
     else if (state.tab === 'settings') html = vSettings();
     else {
@@ -302,6 +322,7 @@
     }
     var cls = keepScroll ? 'screen' : 'screen' + (state.anim ? ' ' + state.anim : '');
     if (keepScroll) cls = 'screen noanim';
+    useCat(rc);
     var shopOn = state.tab === 'orders' && top().v === 'shop';
     document.body.classList.toggle('shopmode', shopOn);
     app.innerHTML = '<div class="' + cls + '"' + (keepScroll ? ' style="animation:none"' : '') + '>' + html + '</div>';
@@ -373,7 +394,7 @@
     var c = orderCalc(o), r = curRate(o);
     var h = navBar('Zurück', dShort(o.date), '<button class="act" data-act="editOrder">Ändern</button>');
     h += '<div class="lt tap" data-act="editOrder">' + esc(dLong(o.date)) + '</div>';
-    h += '<div class="lsub">' + esc(wd(o.date)) + (o.title ? ' · ' + esc(o.title) : '') + '</div>';
+    h += '<div class="lsub">' + esc(wd(o.date)) + (o.title ? ' · ' + esc(o.title) : '') + (db.catalogs.length ? ' · ' + esc(catOf(o).name) : '') + '</div>';
 
     // Total
     var npos = 0; c.persons.forEach(function (x) { npos += x.c.count; });
@@ -1242,7 +1263,8 @@
   /* Preisliste */
   function vPrices() {
     var h = navBar('', 'Preisliste', '');
-    h += '<div class="lt">Preisliste</div><div class="lsub">WWB China · Stand 11-23 · ' + L.PRODUCTS.length + ' Produkte</div>';
+    var pc = catById(state.priceCat);
+    h += '<div class="lt">Preisliste</div><div class="lsub"><button class="catpill" data-act="catSheet">' + esc(pc.name) + CHEV_DOWN + '</button><span>' + esc((pc.sub ? pc.sub + ' · ' : '') + L.PRODUCTS.length + ' Produkte') + '</span></div>';
     h += '<div class="search">' + ICON_SEARCH + '<input id="pq" data-inp="priceQ" placeholder="Suchen: Reta, RT10, BPC …" value="' + esc(state.priceQ) + '" autocomplete="off" spellcheck="false"></div>';
     var secs = [['all', 'Alle'], ['pep', 'Peptide'], ['oral', 'Orals'], ['oil', 'Öle'], ['cart', 'Cartridges'], ['raw', 'Raws']];
     h += '<div class="seg">' + secs.map(function (s) { return '<button class="' + (state.priceSec === s[0] ? 'on' : '') + '" data-act="priceSec" data-sec="' + s[0] + '">' + s[1] + '</button>'; }).join('') + '</div>';
@@ -1354,6 +1376,168 @@
     return t;
   }
 
+  /* ---------- Kataloge verwalten & importieren ---------- */
+  var ICON_BOOK = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19"/><path d="M9 7.5h6"/></svg>';
+  var ICON_TICK = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  var ICON_MORE = '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>';
+  var ICON_PDF = '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>';
+  var CHEV_DOWN = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>';
+  function dateDe(t) { var d = new Date(t); return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear(); }
+  function catSheet() {
+    var cur = catById(state.priceCat).id;
+    var body = '<div class="sec" style="margin-top:8px"><div class="card">' + catList().map(function (c) {
+      return '<div class="row tap" data-act="catPick" data-id="' + esc(c.id) + '"><span class="caticon">' + ICON_BOOK + '</span>' +
+        '<div class="main"><div class="t">' + esc(c.name) + '</div><div class="s">' + catCount(c) + ' Produkte' + (c.builtin ? ' · ' + esc(c.sub) : c.at ? ' · hinzugefügt ' + dateDe(c.at) : '') + '</div></div>' +
+        (cur === c.id ? '<span class="tick">' + ICON_TICK + '</span>' : '') +
+        (c.builtin ? '' : '<button class="blue morebtn" data-act="catEdit" data-id="' + esc(c.id) + '" aria-label="Bearbeiten">' + ICON_MORE + '</button>') + '</div>';
+    }).join('') + '</div></div>' +
+      '<div class="sec"><div class="card"><div class="row tap" data-act="catImport"><span class="caticon add">' + ICON_PLUS_S + '</span><div class="main"><div class="t blue">Katalog aus PDF hinzufügen</div></div></div></div>' +
+      '<div class="sf">Wähle die Preisliste eines Lieferanten als PDF. Die App liest Codes, Namen, Dosierungen und Preise heraus – vor dem Speichern kannst du alles prüfen.</div></div>';
+    openSheet('Kataloge', body, null, null);
+  }
+  function catEditSheet(c) {
+    if (!c || c.builtin) return;
+    var used = db.orders.filter(function (o) { return o.cat === c.id; }).length;
+    var body = '<div class="shero"><div class="caticon big">' + ICON_BOOK + '</div></div>' +
+      '<div class="sec" style="margin-top:14px"><div class="sh">Name</div><div class="card"><div class="row"><input class="inp" id="f_cname" value="' + esc(c.name) + '" autocomplete="off" autocapitalize="words"></div></div>' +
+      '<div class="sf">' + catCount(c) + ' Produkte' + (c.file ? ' · aus ' + esc(c.file) : '') + (used ? ' · in ' + used + (used === 1 ? ' Bestellung' : ' Bestellungen') + ' verwendet' : '') + '</div></div>' +
+      '<div class="sec"><div class="card"><div class="row tap" data-act="catDel" data-id="' + esc(c.id) + '"><div class="main"><div class="t red" style="text-align:center">Katalog löschen</div></div></div></div></div>';
+    openSheet('Katalog', body, null, function (el) {
+      var v = el.querySelector('#f_cname').value.trim();
+      if (!v) { toast('Bitte einen Namen eingeben'); return; }
+      c.name = v; save(); closeSheet(); render(true);
+    }, null, 'Speichern');
+  }
+  function catDel(el) {
+    var c = catById(el.dataset.id); if (c.builtin) return;
+    var used = db.orders.filter(function (o) { return o.cat === c.id; });
+    confirmSheet('„' + c.name + '“ löschen?', used.length ? used.length + (used.length === 1 ? ' Bestellung verwendet' : ' Bestellungen verwenden') + ' diesen Katalog. Sie rechnen danach mit „' + CAT_WWB.name + '“.' : 'Der Katalog wird aus der App entfernt.', 'Löschen', function () {
+      used.forEach(function (o) { o.cat = 'wwb'; });
+      db.catalogs = db.catalogs.filter(function (x) { return x !== c; });
+      L.dropCatalog(c.id);
+      if (state.priceCat === c.id) state.priceCat = 'wwb';
+      if (db.settings.lastCat === c.id) db.settings.lastCat = 'wwb';
+      save(); closeSheet(); render(true); toast('Katalog gelöscht');
+    });
+  }
+
+  var pdfLib = null;
+  function loadPdfLib(cb) {
+    if (window.pdfjsLib) { cb(); return; }
+    var files = ['pdfjs/pdf.worker.js', 'pdfjs/pdf.js'], i = 0;
+    (function next() {
+      if (i >= files.length) { cb(); return; }
+      var sc = document.createElement('script'); sc.src = files[i++];
+      sc.onload = next; sc.onerror = function () { cb(new Error('load')); };
+      document.head.appendChild(sc);
+    })();
+  }
+  function catImport() {
+    var inp = document.getElementById('pdfin');
+    if (!inp) {
+      inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = 'application/pdf,.pdf'; inp.id = 'pdfin'; inp.style.display = 'none';
+      document.body.appendChild(inp);
+      inp.addEventListener('change', function () { var f = inp.files && inp.files[0]; inp.value = ''; if (f) readPdf(f); });
+    }
+    inp.click();
+  }
+  function importBusy(msg) {
+    var body = '<div class="impwait"><div class="sp-big">' + ptrSpinner() + '</div><b>' + esc(msg) + '</b><small>Das dauert nur einen Moment.</small></div>';
+    if (sheetOpen) { var sb = document.querySelector('#sheet .sbody'); if (sb) { sb.innerHTML = body; var tt = document.querySelector('#sheet .tt'); if (tt) tt.textContent = 'Katalog'; var r = document.querySelector('#sheet .shead .r'); if (r) r.remove(); var f = document.querySelector('#sheet .sfoot'); if (f) f.remove(); return; } }
+    openSheet('Katalog', body, null, null);
+  }
+  function importFail(title, text) {
+    var body = '<div class="impwait"><span class="ck bad" style="width:44px;height:44px;font-size:22px">!</span><b>' + esc(title) + '</b><small>' + esc(text) + '</small></div>' +
+      '<div class="btnrow" style="margin-top:6px"><button class="btn plain" data-act="catImport">Andere PDF wählen</button></div>';
+    var sb = sheetOpen && document.querySelector('#sheet .sbody');
+    if (sb) sb.innerHTML = body; else openSheet('Katalog', body, null, null);
+  }
+  function readPdf(file) {
+    importBusy('PDF wird gelesen …');
+    var fr = new FileReader();
+    fr.onerror = function () { importFail('Datei nicht lesbar', 'Die Datei konnte nicht geöffnet werden.'); };
+    fr.onload = function () {
+      loadPdfLib(function (err) {
+        if (err || !window.pdfjsLib) { importFail('PDF-Leser fehlt', 'Bitte die App neu starten und nochmal versuchen.'); return; }
+        var data = new Uint8Array(fr.result);
+        window.pdfjsLib.getDocument({ data: data, isEvalSupported: false, useSystemFonts: true, disableFontFace: true }).promise.then(function (doc) {
+          var pages = [], n = doc.numPages, k = 0;
+          (function page() {
+            if (k >= n) return done();
+            doc.getPage(++k).then(function (pg) { return pg.getTextContent(); }).then(function (tc) {
+              pages.push(tc.items.filter(function (i) { return i.str && i.str.trim(); }).map(function (i) {
+                return { s: i.str, x: i.transform[4], y: i.transform[5], w: i.width, h: i.height || Math.abs(i.transform[3]) };
+              }));
+              page();
+            }).catch(function () { page(); });
+          })();
+          function done() {
+            var res;
+            try { res = window.CatParse.parse(pages); } catch (e) { res = { products: [] }; }
+            if (!res.products.length) {
+              var txt = pages.reduce(function (a, p) { return a + p.length; }, 0);
+              importFail('Keine Preise gefunden', txt ? 'In dieser PDF wurde keine Preistabelle erkannt.' : 'Die PDF enthält keinen Text – vermutlich ist sie eingescannt oder ein Bild.');
+              return;
+            }
+            catReviewSheet(res, file.name || 'Preisliste.pdf');
+          }
+        }).catch(function (e) {
+          importFail('PDF nicht lesbar', /password/i.test(String(e && e.name)) ? 'Die PDF ist mit einem Passwort geschützt.' : 'Die Datei ist beschädigt oder keine PDF.');
+        });
+      });
+    };
+    fr.readAsArrayBuffer(file);
+  }
+  function catReviewSheet(res, fname) {
+    var list = res.products, off = {};
+    var guess = (res.title || '').replace(/[^0-9A-Za-zÄÖÜäöüß&.\- ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!guess || guess.length > 40) guess = fname.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
+    var counts = {}; list.forEach(function (p) { counts[p.s] = (counts[p.s] || 0) + 1; });
+    var noName = list.filter(function (p) { return p.n === p.c; }).length;
+    function heads(sec) { return colHeads(sec); }
+    function row(p, i) {
+      var v = colVals(p);
+      return '<div class="srow tap improw" data-act="impToggle" data-i="' + i + '">' +
+        '<div class="sn"><div class="t">' + esc(p.n) + '</div><div class="d">' + esc([p.c, p.d, p.k].filter(Boolean).join(' · ')) + '</div></div>' +
+        '<div class="sp">' + (v[0] != null ? usd(v[0]) : '–') + '</div><div class="sp2" style="width:52px">' + (v[1] != null ? usd(v[1]) : '') + '</div></div>';
+    }
+    var h = '<div class="shero"><div class="pdficon">' + ICON_PDF + '</div><div class="sh-t" id="imp_n">' + list.length + ' Produkte erkannt</div>' +
+      '<div class="subc" style="margin-top:3px">' + esc(fname) + '</div></div>' +
+      '<div class="qchips center" style="margin-top:10px">' + Object.keys(counts).sort(function (a, b) { return L.SEC_ORDER[a] - L.SEC_ORDER[b]; }).map(function (k) { return '<span class="qchip static">' + L.SEC_LABEL[k] + ' ' + counts[k] + '</span>'; }).join('') + '</div>' +
+      '<div class="sec" style="margin-top:20px"><div class="sh">Name des Katalogs</div><div class="card"><div class="row"><input class="inp" id="f_cname" value="' + esc(guess) + '" autocomplete="off" autocapitalize="words" placeholder="z. B. Lieferant B"></div></div>' +
+      '<div class="sf">Preise in Dollar. Tippe auf ein Produkt, das nicht übernommen werden soll.' + (noName ? ' Bei ' + noName + ' Produkten wurde kein Name erkannt.' : '') + '</div></div>';
+    var secs = {}, order = [];
+    list.forEach(function (p, i) { if (!secs[p.s]) { secs[p.s] = []; order.push(p.s); } secs[p.s].push(i); });
+    order.forEach(function (sk) {
+      var hd = heads(sk);
+      h += '<div class="sec" style="margin-top:22px"><div class="sh">' + L.SEC_LABEL[sk] + '</div><div class="gcard"><div class="ghead"><div class="gn">Produkt</div><div class="sp lab">' + hd[0] + '</div><div class="sp2 lab" style="width:52px">' + hd[1] + '</div></div>';
+      secs[sk].forEach(function (i) { h += row(list[i], i); });
+      h += '</div></div>';
+    });
+    h += '<div style="height:12px"></div>';
+    var mk = function () {
+      openSheet('Neuer Katalog', h, null, function (el) {
+        var name = el.querySelector('#f_cname').value.trim();
+        if (!name) { toast('Bitte einen Namen eingeben'); el.querySelector('#f_cname').focus(); return; }
+        var prods = list.filter(function (p, i) { return !off[i]; });
+        if (!prods.length) { toast('Keine Produkte ausgewählt'); return; }
+        var c = { id: 'c' + uid(), name: name, products: prods, at: Date.now(), file: fname };
+        db.catalogs.push(c); state.priceCat = c.id; save(); closeSheet();
+        if (state.tab !== 'prices') setTab('prices'); else { render(); window.scrollTo(0, 0); }
+        toast('Katalog „' + name + '“ gespeichert');
+      }, null, 'Katalog speichern (' + list.length + ')');
+      sheetCtx.imp = {
+        toggle: function (el) {
+          var i = +el.dataset.i; off[i] = !off[i]; el.classList.toggle('off', off[i]);
+          var n = list.length - Object.keys(off).filter(function (k) { return off[k]; }).length;
+          var b = document.getElementById('sheetMain'); if (b) b.textContent = 'Katalog speichern (' + n + ')';
+        }
+      };
+    };
+    if (sheetOpen) { closeSheet(); setTimeout(mk, 320); } else mk();
+  }
+
   /* ---------- Sheets ---------- */
   var sheetOpen = false, sheetCtx = null;
   function openSheet(title, body, okLabel, onOk, onMount, bottomLabel) {
@@ -1384,7 +1568,13 @@
 
   function orderSheet(o) {
     var isNew = !o;
-    var st = { date: o ? o.date : todayIso() };
+    var st = { date: o ? o.date : todayIso(), cat: o ? (o.cat || 'wwb') : catById(db.settings.lastCat).id };
+    function catRows() {
+      return catList().map(function (c) {
+        return '<div class="row tap" data-act="odCat" data-id="' + esc(c.id) + '"><span class="caticon">' + ICON_BOOK + '</span><div class="main"><div class="t">' + esc(c.name) + '</div><div class="s">' + catCount(c) + ' Produkte</div></div>' +
+          (st.cat === c.id ? '<span class="tick">' + ICON_TICK + '</span>' : '') + '</div>';
+      }).join('');
+    }
     function yIso() { var d = new Date(); d.setDate(d.getDate() - 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
     function tile() { var d = dObj(st.date); return '<div class="bigtile"><span>' + WDS[d.getDay()] + '</span><b>' + d.getDate() + '</b></div>'; }
     function chips() {
@@ -1398,18 +1588,21 @@
       '<div class="qchips center" id="od_chips">' + chips() + '</div>' +
       '<div class="sec" style="margin-top:22px"><div class="sh">Name der Bestellung</div><div class="card"><div class="row">' +
       '<input class="inp" id="f_title" placeholder="Optional, z. B. China Dezember" value="' + esc(o ? o.title || '' : '') + '" autocomplete="off"></div></div>' +
-      '<div class="sf">Ohne Namen wird das Datum angezeigt.' + (isNew ? ' Shipping ' + usd(defShip()) + ' wird automatisch hinzugefügt.' : '') + '</div></div>';
+      '<div class="sf">Ohne Namen wird das Datum angezeigt.' + (isNew ? ' Shipping ' + usd(defShip()) + ' wird automatisch hinzugefügt.' : '') + '</div></div>' +
+      (db.catalogs.length ? '<div class="sec"><div class="sh">Katalog</div><div class="card" id="od_cats">' + catRows() + '</div><div class="sf">Die Preise dieser Bestellung kommen aus diesem Katalog.</div></div>' : '');
     openSheet(isNew ? 'Neue Bestellung' : 'Bestellung', body, null, function (el) {
       var ti = el.querySelector('#f_title').value.trim();
       if (isNew) {
-        var no = { id: uid(), date: st.date, title: ti, tracking: '', fixRate: null, persons: [], adj: [], shipping: defShip(), created: Date.now() };
+        var no = { id: uid(), date: st.date, title: ti, tracking: '', fixRate: null, persons: [], adj: [], shipping: defShip(), created: Date.now(), cat: st.cat };
+        db.settings.lastCat = st.cat;
         db.orders.push(no); save(); closeSheet();
         push({ v: 'order', id: no.id });
-      } else { o.date = st.date; o.title = ti; save(); closeSheet(); render(true); }
+      } else { o.date = st.date; o.title = ti; if ((o.cat || 'wwb') !== st.cat) { o.cat = st.cat; db.settings.lastCat = st.cat; } save(); closeSheet(); render(true); }
     }, function (el) {
       el.addEventListener('change', function (e) { if (e.target.id === 'f_date' && e.target.value) sheetCtx.od.set(e.target.value); });
     }, isNew ? 'Bestellung anlegen' : 'Speichern');
     sheetCtx.od = {
+      cat: function (id) { st.cat = id; var b = document.getElementById('od_cats'); if (b) b.innerHTML = catRows(); },
       set: function (d) {
         st.date = d;
         document.getElementById('od_tile').innerHTML = tile();
@@ -1738,6 +1931,13 @@
     back: function () { pop(); },
     refreshRate: function () { if (db.settings.manual) { setTab('settings'); return; } fetchRate(); },
     newOrder: function () { orderSheet(null); },
+    odCat: function (el) { if (sheetCtx && sheetCtx.od) sheetCtx.od.cat(el.dataset.id); },
+    catSheet: function () { catSheet(); },
+    catPick: function (el) { state.priceCat = el.dataset.id; closeSheet(); render(); window.scrollTo(0, 0); },
+    catEdit: function (el, e) { if (e) e.stopPropagation(); catEditSheet(catById(el.dataset.id)); },
+    catImport: function () { catImport(); },
+    catDel: function (el) { catDel(el); },
+    impToggle: function (el) { if (sheetCtx && sheetCtx.imp) sheetCtx.imp.toggle(el); },
     editOrder: function () { orderSheet(ctxOrder()); },
     openOrder: function (el) { push({ v: 'order', id: el.dataset.id }); },
     openPerson: function (el) { push({ v: 'person', oid: top().id, pid: el.dataset.id }); },

@@ -145,6 +145,27 @@
   PRODUCTS.forEach(prep);
   Object.keys(KEYCOUNT).forEach(function (k) { KEYCOUNT[k] = Object.keys(KEYCOUNT[k]).length; });
 
+  /* Mehrere Kataloge: jeder bekommt seinen eigenen Suchindex */
+  var CATS = { wwb: { src: PRODUCTS, P: PRODUCTS, C: CODEMAP, K: KEYSET, KC: KEYCOUNT, A: ALL_KEYS } }, curCat = 'wwb';
+  function useCatalog(id, list) {
+    id = id || 'wwb';
+    var st = CATS[id];
+    if (!st || (list && st.src !== list)) {
+      if (!list) { id = 'wwb'; st = CATS.wwb; }
+      else {
+        PRODUCTS = list.map(function (p) { return { c: String(p.c), n: String(p.n || p.c), s: SEC_ORDER[p.s] != null ? p.s : 'pep', d: p.d || '', k: p.k || '', p: (p.p || []).slice() }; });
+        CODEMAP = {}; KEYSET = {}; KEYCOUNT = {}; ALL_KEYS = [];
+        PRODUCTS.forEach(prep);
+        Object.keys(KEYCOUNT).forEach(function (k) { KEYCOUNT[k] = Object.keys(KEYCOUNT[k]).length; });
+        st = CATS[id] = { src: list, P: PRODUCTS, C: CODEMAP, K: KEYSET, KC: KEYCOUNT, A: ALL_KEYS };
+      }
+    }
+    PRODUCTS = st.P; CODEMAP = st.C; KEYSET = st.K; KEYCOUNT = st.KC; ALL_KEYS = st.A;
+    curCat = id; api.PRODUCTS = PRODUCTS;
+    return id;
+  }
+  function dropCatalog(id) { if (id !== 'wwb') delete CATS[id]; }
+
   function byCode(c) { return c ? CODEMAP[String(c).toLowerCase()] || null : null; }
 
   function lev1(a, b) { // true, wenn Abstand <= 1
@@ -637,7 +658,8 @@
     parseLine: parseLine, parseText: parseText, splitLines: splitLines, lineKey: lineKey,
     priceItems: priceItems, unitPrice: unitPrice, rawPrice: rawPrice, byCode: byCode, defaultUnit: defaultUnit,
     unitLabel: unitLabel, unitLabelEn: unitLabelEn, usd: usd, fmtQ: fmtQ, productLabel: productLabel,
-    search: search, dhlUrl: dhlUrl, round2: round2
+    search: search, dhlUrl: dhlUrl, round2: round2,
+    useCatalog: useCatalog, dropCatalog: dropCatalog, catalog: function () { return curCat; }
   };
   root.Logic = api;
   if (typeof module !== 'undefined') module.exports = api;

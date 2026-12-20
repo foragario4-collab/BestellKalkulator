@@ -47,7 +47,7 @@ button{border:0;background:none;padding:0;cursor:pointer}
 .nav.scrolled .ntitle{opacity:1}
 .nav .act{color:var(--blue);font-size:17px;padding:8px;display:flex;align-items:center;max-width:31%;white-space:nowrap}
 .lt{font-family:"InterDisplayApp","InterApp",sans-serif;font-size:34px;font-weight:700;letter-spacing:-.012em;padding:3px 20px 0;line-height:1.12;word-break:break-word}
-.lsub{color:var(--sub);font-size:15px;padding:4px 20px 0;display:flex;align-items:center;gap:6px}
+.lsub{color:var(--sub);font-size:15px;padding:4px 20px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap;row-gap:2px}
 .lsub .rf{display:inline-flex;color:var(--blue)}
 
 /* Gruppen */
@@ -350,6 +350,23 @@ body.shopmode #app{padding-bottom:calc(20px + var(--nb))}
 .paybar .l{font-size:12px;color:var(--sub);text-transform:uppercase;letter-spacing:.02em}
 .paybar .v{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
 .stepper span{min-width:40px;text-align:center;font-size:18px;font-weight:600}
+.catpill{display:inline-flex;align-items:center;gap:4px;color:var(--blue);font-size:15px;font-weight:600;padding:0;background:none;border:0;font-family:inherit}
+.catpill svg{margin-top:1px}
+.caticon{width:30px;height:30px;border-radius:8px;background:var(--tint);color:var(--blue);display:flex;align-items:center;justify-content:center;flex:none;margin-right:12px}
+.caticon.add{background:none;margin-left:-2px}
+.caticon.big{width:64px;height:64px;border-radius:16px;margin:0 auto}
+.caticon.big svg{width:30px;height:30px}
+.tick{color:var(--blue);display:flex;flex:none;margin-left:8px}
+.morebtn{display:flex;flex:none;padding:6px;margin:-6px -8px -6px 6px;background:none;border:0}
+.impwait{display:flex;flex-direction:column;align-items:center;text-align:center;padding:36px 30px 26px;gap:8px}
+.impwait b{font-size:17px;font-weight:600;margin-top:6px}
+.impwait small{font-size:14px;color:var(--sub);line-height:1.4}
+.sp-big{color:var(--sub)}.sp-big svg{width:34px;height:34px;animation:ptrspin .9s steps(8) infinite}
+.sp-big rect[data-k="1"]{opacity:.22}.sp-big rect[data-k="2"]{opacity:.28}.sp-big rect[data-k="3"]{opacity:.36}.sp-big rect[data-k="4"]{opacity:.46}.sp-big rect[data-k="5"]{opacity:.58}.sp-big rect[data-k="6"]{opacity:.72}.sp-big rect[data-k="7"]{opacity:.86}
+.pdficon{width:64px;height:64px;border-radius:16px;margin:0 auto;background:linear-gradient(180deg,#FF5A4E,#E0332A);color:#fff;display:flex;align-items:center;justify-content:center}
+.improw{transition:opacity .15s}
+.improw.off{opacity:.38}.improw.off .t,.improw.off .sp,.improw.off .sp2{text-decoration:line-through}
+.qchip.static{pointer-events:none}
 #ptr{overflow:hidden;display:flex;align-items:center;justify-content:center;transition:height .3s cubic-bezier(.2,.9,.25,1)}
 #ptr.drag{transition:none}
 #ptr .ptr-in{color:var(--sub);display:flex}
@@ -382,6 +399,7 @@ body.shopmode #app{padding-bottom:calc(20px + var(--nb))}
 <div id="toast"></div>
 <script src="products.js"></script>
 <script src="logic.js"></script>
+<script src="catparse.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

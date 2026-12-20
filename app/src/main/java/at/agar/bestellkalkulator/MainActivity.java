@@ -22,6 +22,8 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -62,6 +64,10 @@ public class MainActivity extends Activity {
     private Runnable trkTimeout;
     private static MainActivity instance;
     private volatile boolean downloading = false;
+
+    /* PDF-Auswahl für neue Kataloge */
+    private static final int REQ_FILE = 4711;
+    private ValueCallback<Uri[]> fileCb;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -107,7 +113,44 @@ public class MainActivity extends Activity {
                 pushDarkToJs();
             }
         });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (fileCb != null) fileCb.onReceiveValue(null);
+                fileCb = cb;
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("application/pdf");
+                try {
+                    startActivityForResult(i, REQ_FILE);
+                } catch (ActivityNotFoundException e) {
+                    try {
+                        Intent g = new Intent(Intent.ACTION_GET_CONTENT);
+                        g.addCategory(Intent.CATEGORY_OPENABLE);
+                        g.setType("application/pdf");
+                        startActivityForResult(Intent.createChooser(g, "PDF wählen"), REQ_FILE);
+                    } catch (Exception e2) {
+                        fileCb = null;
+                        cb.onReceiveValue(null);
+                        Toast.makeText(MainActivity.this, "Keine App zum Auswählen von Dateien gefunden", Toast.LENGTH_LONG).show();
+                    }
+                }
+                return true;
+            }
+        });
         web.loadUrl("file:///android_asset/index.html");
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_FILE) {
+            Uri[] res = null;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) res = new Uri[]{data.getData()};
+            if (fileCb != null) fileCb.onReceiveValue(res);
+            fileCb = null;
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     /* ---------- Darstellung ---------- */
