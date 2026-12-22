@@ -244,13 +244,17 @@
   function payInfo(p, o, endUsd) {
     var r = curRate(o) || 0;
     var totalEur = L.round2(endUsd * r), paid = 0;
-    (p.pays || []).forEach(function (x) { paid += x.cur === 'USD' ? (Number(x.amt) || 0) * r : (Number(x.amt) || 0); });
+    var refunded = false;
+    (p.pays || []).forEach(function (x) {
+      var v = x.cur === 'USD' ? (Number(x.amt) || 0) * r : (Number(x.amt) || 0);
+      if (x.kind === 'refund') { paid -= v; refunded = true; } else paid += v;
+    });
     paid = L.round2(paid);
     var legacy = p.paid && !(p.pays || []).length;
     var open = legacy ? 0 : L.round2(totalEur - paid);
     var state = endUsd <= 0 ? 'none' : (open <= 0.005 ? 'paid' : (paid > 0 ? 'part' : 'open'));
     if (open < -0.005 && !legacy) state = 'back';
-    return { totalEur: totalEur, paid: legacy ? totalEur : paid, open: open < 0 && !legacy ? open : Math.max(0, open), over: open < -0.005 && !legacy, back: open < -0.005 && !legacy ? L.round2(-open) : 0, state: state, rate: r };
+    return { totalEur: totalEur, paid: legacy ? totalEur : paid, open: open < 0 && !legacy ? open : Math.max(0, open), over: open < -0.005 && !legacy, back: open < -0.005 && !legacy ? L.round2(-open) : 0, state: state, rate: r, settled: refunded && state === 'paid' };
   }
   function defShip() { var v = db.settings.shipping; return v != null && !isNaN(v) ? v : 50; }
   function shipOf(o) { return o.shipping != null && !isNaN(o.shipping) ? o.shipping : defShip(); }
@@ -415,7 +419,7 @@
       if (pc.issues) sub = '<span class="warnc">' + pc.issues + (pc.issues === 1 ? ' Frage offen' : ' Fragen offen') + '</span>';
       if (pc.tierOpen.length) sub = '<span class="okc">● Rabatt verfügbar</span>';
       if (!p.text && !(p.cart || []).length) sub = 'Noch nichts bestellt';
-      var paySub = pc.pay.state === 'back' ? '<span class="blue">' + eurFmt(pc.pay.back) + ' zurück</span>' : pc.pay.state === 'paid' ? '<span class="okc">✓ bezahlt</span>' :
+      var paySub = pc.pay.state === 'back' ? '<span class="blue">' + eurFmt(pc.pay.back) + ' zurück</span>' : pc.pay.state === 'paid' ? '<span class="okc">✓ ' + (pc.pay.settled ? 'beglichen' : 'bezahlt') + '</span>' :
         (pc.pay.state === 'open' || pc.pay.state === 'part') ? '<span class="warnc">' + eurFmt(pc.pay.open) + ' offen</span>' : (r ? eurFmt(pc.end * r) : '–');
       h += '<div class="row tap ind" data-act="openPerson" data-id="' + p.id + '"><div class="avatar">' + esc(initials(p.name)) + '</div>' +
         '<div class="main"><div class="t">' + esc(p.name) + '</div><div class="tagline">' + sub + '</div></div>' +
@@ -691,14 +695,19 @@
     }
     (p.pays || []).forEach(function (x) {
       var eur = x.cur === 'USD' ? (Number(x.amt) || 0) * r : Number(x.amt) || 0;
+      if (x.kind === 'refund') {
+        h += '<div class="sumline tap" data-act="refundEdit" data-id="' + x.id + '"><span class="k tx"><span class="sgn subc">+</span>Zurückgegeben' + (x.date ? ' <span class="subc">' + esc(dMid(x.date)) + '</span>' : '') + '</span><span class="v blue">' + eurFmt(eur) + '</span></div>';
+        return;
+      }
       h += '<div class="sumline tap" data-act="payEdit" data-id="' + x.id + '"><span class="k tx"><span class="sgn subc">−</span>Bezahlt' + (x.date ? ' <span class="subc">' + esc(dMid(x.date)) + '</span>' : '') + (x.note ? ' <span class="subc">· ' + esc(x.note) + '</span>' : '') + '</span>' +
         '<span class="v">' + (x.cur === 'USD' ? usd(Number(x.amt)) + ' <span class="subc" style="font-weight:400">(' + eurFmt(eur) + ')</span>' : eurFmt(eur)) + '</span></div>';
     });
     if (pi.over) h += '<div class="sumline big"><span class="k">Bekommt zurück</span><span class="v blue">' + eurFmt(pi.back) + (r ? ' <span class="subc" style="font-size:15px;font-weight:500">(' + usd(L.round2(pi.back / r)) + ')</span>' : '') + '</span></div>';
-    else if (pi.state === 'paid') h += '<div class="sumline big"><span class="k">Offen</span><span class="v okc">✓ bezahlt</span></div>';
+    else if (pi.state === 'paid') h += '<div class="sumline big"><span class="k">Offen</span><span class="v okc">✓ ' + (pi.settled ? 'beglichen' : 'bezahlt') + '</span></div>';
     else h += '<div class="sumline big"><span class="k">Offen</span><span class="v warnc">' + eurFmt(pi.open) + '</span></div>';
     h += '</div>';
-    if (pi.over) h += '<div class="sf">Die Bestellung wurde günstiger – durch Rabatt oder weil etwas nicht vorhanden war. Gibst du das Geld zurück, tippe die Zahlung an und ändere den Betrag.</div>';
+    if (pi.over) h += '<div class="sf">Die Bestellung wurde günstiger – durch Rabatt oder weil etwas nicht vorhanden war. Sobald du das Geld zurückgegeben hast, tippe auf „Zurückgegeben“.</div>' +
+      '<div class="btnrow"><button class="btn" data-act="refundDone">✓ Zurückgegeben – ' + eurFmt(pi.back) + '</button></div>';
     if (pi.state !== 'paid' && !pi.over) h += '<div class="btnrow"><button class="btn" data-act="payNew">Zahlung eintragen</button><button class="btn" data-act="payAll">Alles bezahlt</button></div>';
     return h + '</div>';
   }
@@ -2085,6 +2094,20 @@
     },
     payNew: function () { paySheet(null, false); },
     payAll: function () { paySheet(null, true); },
+    refundDone: function () {
+      var p = ctxPerson(), o = ctxOrder(); if (!p) return;
+      var pi = personCalc(p, o).pay; if (!pi.over) return;
+      p.pays = p.pays || [];
+      p.pays.push({ id: uid(), kind: 'refund', amt: pi.back, cur: 'EUR', date: todayIso(), note: '' });
+      save(); render(true); toast('Als zurückgegeben eingetragen');
+    },
+    refundEdit: function (el) {
+      var p = ctxPerson(), o = ctxOrder(); if (!p) return;
+      confirmSheet('Rückgabe löschen?', 'Die Person bekommt dann wieder Geld zurück.', 'Löschen', function () {
+        p.pays = (p.pays || []).filter(function (x) { return x.id !== el.dataset.id; });
+        save(); closeSheet(); render(true);
+      });
+    },
     payEdit: function (el) { paySheet(el.dataset.id, false); },
     payLegacy: function () { var p = ctxPerson(); if (p) { p.paid = false; save(); render(true); toast('Markierung entfernt'); } },
     payCur: function (el) { if (sheetCtx && sheetCtx.pay) sheetCtx.pay.cur(el.dataset.c, el); },
