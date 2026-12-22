@@ -562,7 +562,8 @@
   var RX_CUSTOMS = /zoll|customs|clearance|verzoll|einfuhr/i;
   var RX_CLEARED = /freigegeben|abgeschlossen|cleared|released|complete/i;
   var RX_OUT = /in zustellung|zustellfahrzeug|zur zustellung|out for delivery|with delivery courier|delivery vehicle|wird heute zugestellt/i;
-  var RX_PICK = /abgeholt|picked up|eingeliefert|übernommen|processed at .*(origin)|shipment information received/i;
+  var RX_PICK = /abgeholt|picked up|eingeliefert|übernommen|processed at .*(origin)/i;
+  var RX_ANN = /angekündigt|ankündigung|elektronisch (?:an|über)|announced|information received|sendungsinformation|data (?:received|transmitted)|daten\b.*(?:übermittelt|erhalten)|auftragsdaten|sendungsdaten|label (?:created|printed)|awaiting (?:collection|pickup)|wird vorbereitet/i;
   /* Liegt dieses Ereignis schon im Zielland? */
   function evArrived(ti, e) {
     var dest = ti.dest || 'AT';
@@ -577,6 +578,7 @@
     var last = evs[0], lastTxt = ti.text || last.text || '';
     var arrived = evs.some(function (e) { return evArrived(ti, e); });
     if (RX_OUT.test(lastTxt)) { step = 3; label = 'In Zustellung'; }
+    else if (RX_ANN.test(lastTxt) && !arrived) { return { step: 0, label: 'Angekündigt', color: 'var(--sub)' }; }
     else if (arrived) {
       step = 2; label = 'Im Zielland eingetroffen';
       if (RX_CUSTOMS.test(lastTxt)) label = RX_CLEARED.test(lastTxt) ? 'Verzollt' : 'Beim Zoll';
